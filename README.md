@@ -1,6 +1,6 @@
 # Local Chat
 
-Local Chat is a browser-based chat app for experimenting with real-time messaging on your own machine. It reimagines the chat example from *Mastering RMI* using Java 25, Spring Boot, STOMP over WebSocket, and SQLite.
+Local Chat is a browser-based chat app for experimenting with real-time messaging on your own machine. It uses Java 25, Spring Boot, STOMP over WebSocket, and SQLite.
 
 ## What you can try
 
