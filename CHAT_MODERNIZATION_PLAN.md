@@ -2,13 +2,13 @@
 
 **Status** — Implemented. Live browser verification pending.
 
-Modernize the chat example in `.local/RMI/chat` as a browser-based application with a Java backend. The first milestone runs on the developer's machine. Two browser tabs in the same room exchange messages, while a third tab in a different room receives neither message.
+Build a browser-based chat application with a Java backend. The first milestone runs on the developer's machine. Two browser tabs in the same room exchange messages, while a third tab in a different room receives neither message.
 
 ## Agreed architecture
 
 Use Java 25 LTS, Spring Boot, the Maven Wrapper, and STOMP over WebSockets. Run one Spring Boot process with its in-memory message broker. Bind it to localhost and serve the browser client from the same origin as the HTTP API and WebSocket endpoint.
 
-Use a new top-level `chat-app/` module. Take the room, message, and subscription behavior from the original example as the reference for the new implementation.
+Keep the browser client and Java backend together in the `chat-app/` module.
 
 Use the full-height [Reading column layout](chat-app/prototypes/full-height-chat-prototype.html) for Room and Conversation. Keep navigation at the top, center the transcript and composer, and let the transcript scroll within the available height.
 
@@ -26,12 +26,12 @@ The first-milestone guest-label rules below were superseded by the [display-name
 
 ## API and message flow
 
-| Existing behavior | Proposed interface |
+| Operation | Interface |
 | --- | --- |
-| List rooms with `TopicServer.getTopicInfos()` | `GET /api/rooms` returns room IDs and names. |
-| Join or switch rooms with `TopicServer.subscribe()` | Clients connect to `/ws` and send a join request to `/app/rooms/{roomId}/join`. The server confirms the new room and allows subscriptions only to that room. |
-| Publish with `Topic.publishMessage()` | Clients send JSON with `text` and a request ID to `/app/rooms/{roomId}/messages`. The server uses the request ID to correlate confirmation or validation errors on the sender's private destination. |
-| Receive a `MessageListener` callback | Clients subscribe to `/topic/rooms/{roomId}` after joining. The server broadcasts accepted messages with `id`, `roomId`, `sender`, `text`, and `sentAt`. |
+| List rooms | `GET /api/rooms` returns room IDs and names. |
+| Join or switch rooms | Clients connect to `/ws` and send a join request to `/app/rooms/{roomId}/join`. The server confirms the new room and allows subscriptions only to that room. |
+| Send a Room message | Clients send JSON with `text` and a request ID to `/app/rooms/{roomId}/messages`. The server uses the request ID to correlate confirmation or validation errors on the sender's private destination. |
+| Receive Room messages | Clients subscribe to `/topic/rooms/{roomId}` after joining. The server broadcasts accepted messages with `id`, `roomId`, `sender`, `text`, and `sentAt`. |
 
 Use application-level signals for subscription readiness and send confirmation because the simple broker lacks STOMP receipts. Confirm a send when the server accepts it for broadcast. Individual recipients can disconnect before receiving it.
 

@@ -8,7 +8,7 @@ The chat app lets participants exchange live text messages in rooms.
 
 A named space for shared chat. A **Participant** can join one room at a time in the first milestone.
 
-_Avoid_ — Topic, the corresponding term in the original RMI example.
+_Avoid_ — Topic.
 
 **Conversation**
 
