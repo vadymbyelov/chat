@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Conversation invitation prototype · Local Chat</title>
+   <link rel="stylesheet" href="../src/main/resources/static/chat.css">
+   <style>
+      body { padding-bottom: 5rem; }
+      .chat { height: min(740px, calc(100dvh - 7rem)); }
+      .workspace { position: relative; }
+      .views { align-items: flex-end; position: relative; z-index: 2; }
+      .views .inbox { margin-left: auto; align-self: center; border: 1px solid #aac5bc; border-radius: 8px; padding: .3rem .55rem; color: #125b4b; background: #f4faf7; white-space: nowrap; }
+      .signal {
+         --signal-light: #b9ebff;
+         --signal-color: #4aa8ed;
+         --signal-dark: #226aaf;
+         --signal-edge: #1c558e;
+         --signal-reflection: #8ee4ffdf;
+         display: inline-grid;
+         flex: 0 0 auto;
+         width: 1rem;
+         height: 1rem;
+         margin-left: .35rem;
+         place-items: center;
+         border-radius: 50%;
+         border: 1px solid var(--signal-edge);
+         background:
+            radial-gradient(ellipse 43% 25% at 33% 23%, #fff 0%, #fffffff2 26%, #ffffff64 59%, transparent 100%),
+            radial-gradient(ellipse 58% 31% at 62% 88%, var(--signal-reflection), transparent 85%),
+            radial-gradient(circle at 39% 33%, var(--signal-light), var(--signal-color) 48%, var(--signal-dark) 73%, var(--signal-edge));
+         box-shadow: inset 0 1px 1px #fff9, inset 0 -2px 2px #062d3e52, 0 2px 3px #092d4152;
+         vertical-align: middle;
+      }
+      .signal-invite { --signal-light: #ffecae; --signal-color: #f7bd58; --signal-dark: #bc6e15; --signal-edge: #8f500c; --signal-reflection: #ffe196e8; }
+      .signal-private { --signal-light: #b8f8e5; --signal-color: #58c9a8; --signal-dark: #228673; --signal-edge: #165c50; --signal-reflection: #92f1cde8; }
+      .count { min-width: 1.3rem; width: auto; height: 1.3rem; padding: 0 .26rem; border-radius: 2rem; font-size: .76rem; font-weight: 800; color: #412704; }
+      .notice { display: flex; align-items: center; gap: .75rem; }
+      .notice-copy { min-width: 0; flex: 1; }
+      .notice-copy strong { display: block; }
+      .notice-copy p { margin: .15rem 0 0; color: #425c56; font-size: .875rem; }
+      .invite-mark { flex-shrink: 0; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 8px; background: #fcf1db; }
+      .invite-mark .signal { margin-left: 0; width: 1.15rem; height: 1.15rem; }
+      .overlay { position: absolute; top: 3.75rem; right: 1.1rem; z-index: 3; width: min(380px, calc(100% - 2.2rem)); background: #fff; border: 1px solid #bbd2c8; border-radius: .8rem; padding: .75rem; box-shadow: 0 12px 32px #183b3228; }
+      #toast { top: 8rem; }
+      .inline { background: #eaf7f1; border-block-end: 1px solid #badbd0; padding: .75rem 1.55rem; }
+      .inline .invite-mark { background: #fff; }
+      .icon-button { border: 0; border-radius: .35rem; padding: .15rem .4rem; background: transparent; color: #365c51; font-size: 1.2rem; }
+      .inbox-panel h3,.invite-list h3 { margin: 0; font-size: 1rem; }
+      .inbox-panel ul { list-style: none; padding: 0; margin: .65rem 0; }
+      .inbox-panel li { padding: .5rem 0; border-block-start: 1px solid var(--line); }
+      .invite-list { display: grid; gap: .7rem; }
+      .invite-list .conversation-card { justify-content: space-between; margin: 0; }
+      .invite-list .button-group { display: flex; gap: .4rem; }
+      .description { color: var(--muted); margin: .4rem 0 0; }
+      .prototype-bar { position: fixed; z-index: 4; left: 50%; bottom: .8rem; transform: translateX(-50%); display: flex; align-items: center; gap: .45rem; max-width: calc(100% - 1rem); padding: .42rem; border-radius: .9rem; background: #173534; color: #eefaf7; border: 1px solid #365956; box-shadow: 0 10px 26px #0c292e38; }
+      .prototype-bar button { color: inherit; border: 1px solid #587774; border-radius: .55rem; background: #234644; padding: .42rem .55rem; white-space: nowrap; }
+      .prototype-bar .signal { margin: 0 .2rem 0 0; }
+      .prototype-bar button:hover { background: #325a55; }
+      .prototype-bar button:disabled { opacity: .45; cursor: default; }
+      .prototype-variant { min-width: 8.6rem; text-align: center; font-weight: 700; font-size: .9rem; }
+      .prototype-label { display: block; font-size: .73rem; font-weight: 600; color: #badaD2; }
+      @media(max-width: 650px) {
+         .chat { height: calc(100dvh - 4.8rem); }
+         .inline { padding-inline: 1rem; }
+         .views { gap: .2rem; }
+         .views button { padding-inline: .32rem; }
+         .overlay { right: .65rem; width: min(380px, calc(100% - 1.3rem)); }
+         #toast { top: 7rem; }
+         .prototype-variant { min-width: 7rem; }
+         .prototype-bar { gap: .25rem; }
+         .prototype-bar button { padding-inline: .38rem; }
+      }
+      @media(max-width: 555px) {
+         .chat { height: calc(100dvh - 8rem); }
+         .prototype-bar { width: min(24rem, calc(100% - 1rem)); display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+         .prototype-bar .event { grid-row: 2; }
+         .prototype-bar #simulate-room { grid-column: 1 / 3; }
+         .prototype-bar #simulate { grid-column: 3; }
+         .prototype-bar #simulate-private { grid-column: 4; }
+      }
+   </style>
+</head>
+<body>
+<main class="chat">
+   <aside class="sidebar">
+      <h1>Local Chat</h1>
+      <nav aria-label="Rooms">
+         <h2>Rooms</h2>
+         <ul>
+            <li><button class="room" data-room="General" aria-current="true">General</button></li>
+            <li><button class="room" data-room="Java" aria-current="false">Java</button></li>
+         </ul>
+      </nav>
+      <div class="identity"><span class="identity-icon" aria-hidden="true"></span><span><strong>Guest 2</strong><small>You</small></span></div>
+   </aside>
+   <div class="workspace">
+      <nav class="views" aria-label="Chat views">
+         <button id="room-tab" aria-pressed="true" aria-controls="room-view">Room<span id="room-signal" class="signal" aria-hidden="true" hidden></span></button>
+         <button id="conversation-tab" aria-pressed="false" aria-controls="conversation-view">Conversation<span id="tab-count" class="signal signal-invite count" aria-hidden="true" hidden></span><span id="private-signal" class="signal signal-private" aria-hidden="true" hidden></span></button>
+         <button id="inbox" class="inbox" aria-expanded="false" aria-controls="inbox-panel" hidden>Invites<span id="inbox-count" class="signal signal-invite count" aria-hidden="true" hidden></span></button>
+      </nav>
+      <section class="conversation" id="room-view" aria-labelledby="room-title">
+         <div>
+            <header class="conversation-header">
+               <h2 id="room-title">General</h2><p class="status" data-state="ready">Connected</p>
+            </header>
+            <div id="banner" class="notice inline" hidden>
+               <span class="invite-mark" aria-hidden="true"><span class="signal signal-invite"></span></span>
+               <div class="notice-copy"><strong id="banner-title"></strong><p>Private conversation invitation</p></div>
+               <button class="secondary review">Review</button>
+            </div>
+         </div>
+         <div class="transcript" tabindex="0" aria-label="Room messages">
+            <article class="message">
+               <span class="avatar" aria-hidden="true">1</span>
+               <div class="message-content"><div class="byline"><strong>Guest 1</strong><time>10:42 AM</time></div><p id="room-sample" class="body"></p></div>
+            </article>
+            <article class="message">
+               <span class="avatar" aria-hidden="true">2</span>
+               <div class="message-content"><div class="byline"><strong>Guest 2</strong><time>10:43 AM</time></div><p id="room-reply" class="body"></p></div>
+            </article>
+            <p id="room-update-text" class="description" hidden>Guest 1: The latest build is ready.</p>
+         </div>
+         <footer class="compose-area">
+            <label for="draft">Message</label>
+            <div class="compose-row"><textarea id="draft" rows="2" placeholder="Write a message"></textarea><button class="primary" disabled>Send</button></div>
+         </footer>
+      </section>
+      <section class="conversation" id="conversation-view" aria-labelledby="conversation-title" hidden>
+         <header class="conversation-header"><h2 id="conversation-title" tabindex="-1">Conversation</h2></header>
+         <div class="transcript">
+            <div class="invite-list" id="invite-list"></div>
+            <p id="private-update-text" class="description" hidden>Private message from Guest 1: Thanks for checking.</p>
+         </div>
+      </section>
+      <section id="toast" class="notice overlay" aria-label="New invitation" hidden>
+         <span class="invite-mark" aria-hidden="true"><span class="signal signal-invite"></span></span>
+         <div class="notice-copy"><strong id="toast-title"></strong><p>Private conversation</p></div>
+         <button class="secondary review">Review</button>
+         <button id="dismiss" class="icon-button" aria-label="Dismiss invitation alert">×</button>
+      </section>
+      <section id="inbox-panel" class="inbox-panel overlay" aria-labelledby="inbox-title" hidden>
+         <h3 id="inbox-title">Conversation invitations</h3>
+         <ul id="inbox-list"></ul>
+         <button class="secondary review">Review invitations</button>
+      </section>
+      <p id="announcement" class="visually-hidden" role="status" aria-live="polite"></p>
+   </div>
+</main>
+<div class="prototype-bar" role="group" aria-label="Prototype controls">
+   <button id="previous" aria-label="Previous design">‹</button>
+   <div class="prototype-variant"><span class="prototype-label">UI prototype</span><span id="variant-name"></span></div>
+   <button id="next" aria-label="Next design">›</button>
+   <button id="reset">Reset</button>
+   <button id="simulate-room" class="event" aria-label="Simulate room message"><span class="signal" aria-hidden="true"></span>Room</button>
+   <button id="simulate" class="event" aria-label="Simulate invitation"><span class="signal signal-invite" aria-hidden="true"></span>Invite</button>
+   <button id="simulate-private" class="event" aria-label="Simulate private message"><span class="signal signal-private" aria-hidden="true"></span>Private</button>
+</div>
+<script>
+"use strict";
+
+const designs = [
+   { key: "A", name: "Badge + toast" },
+   { key: "B", name: "Inline banner" },
+   { key: "C", name: "Invitation inbox" }
+];
+const guests = ["Guest 1", "Guest 3", "Guest 4"];
+const roomText = {
+   General: ["Anyone up for testing the new conversation flow?", "Sure, I’m here."],
+   Java: ["Has anyone tried the new Java build?", "I’m checking it now."]
+};
+const byId = id => document.getElementById(id);
+const tabs = { room: byId("room-tab"), conversation: byId("conversation-tab") };
+const views = { room: byId("room-view"), conversation: byId("conversation-view") };
+
+let design = Math.max(0, designs.findIndex(item => item.key === new URL(location.href).searchParams.get("variant")));
+let view, room, pending, accepted, toastGuest, inboxOpen, roomMessage, privateMessage, unreadRoom, unreadPrivate;
+
+function variant(change) {
+   design = (design + change + designs.length) % designs.length;
+   inboxOpen = false;
+   toastGuest = pending.at(-1);
+   const url = new URL(location.href);
+   url.searchParams.set("variant", designs[design].key);
+   try {
+      history.replaceState(null, "", url);
+   } catch {
+      location.href = url.href;
+   }
+   render();
+}
+
+function selectView(target, focusHeading = false) {
+   view = target;
+   if (target === "room") unreadRoom = false;
+   else unreadPrivate = false;
+   inboxOpen = false;
+   toastGuest = undefined;
+   render();
+   if (focusHeading) byId("conversation-title").focus();
+}
+
+function textElement(tag, value) {
+   const node = document.createElement(tag);
+   node.textContent = value;
+   return node;
+}
+
+function action(label, callback) {
+   const control = textElement("button", label);
+   control.className = "secondary";
+   control.addEventListener("click", callback);
+   return control;
+}
+
+function answer(guest, accept) {
+   pending = pending.filter(item => item !== guest);
+   if (accept) {
+      accepted = guest;
+      pending = [];
+   }
+   toastGuest = undefined;
+   byId("announcement").textContent = accept ? `Conversation with ${guest} opened.` : `Invitation from ${guest} declined.`;
+   render();
+   byId("conversation-title").focus();
+}
+
+function renderInvitations() {
+   const list = byId("invite-list");
+   list.replaceChildren();
+   if (accepted || pending.length === 0) {
+      const description = textElement("p", accepted ? `Conversation with ${accepted} opened.` : "No pending invitations.");
+      description.className = "description";
+      list.append(description);
+      return;
+   }
+   list.append(textElement("h3", "Pending invitations"));
+   for (const guest of pending) {
+      const card = document.createElement("div");
+      card.className = "conversation-card";
+      const controls = document.createElement("div");
+      controls.className = "button-group";
+      const accept = action("Accept", () => answer(guest, true));
+      const decline = action("Decline", () => answer(guest, false));
+      accept.setAttribute("aria-label", `Accept invitation from ${guest}`);
+      decline.setAttribute("aria-label", `Decline invitation from ${guest}`);
+      controls.append(accept, decline);
+      card.append(textElement("span", `${guest} invited you.`), controls);
+      list.append(card);
+   }
+}
+
+function render() {
+   const key = designs[design].key;
+   const count = pending.length;
+   for (const tab of Object.keys(tabs)) {
+      tabs[tab].setAttribute("aria-pressed", String(tab === view));
+      views[tab].hidden = tab !== view;
+   }
+   byId("room-title").textContent = room;
+   byId("room-sample").textContent = roomText[room][0];
+   byId("room-reply").textContent = roomText[room][1];
+   byId("room-update-text").hidden = !roomMessage;
+   byId("private-update-text").hidden = !privateMessage;
+   for (const control of document.querySelectorAll("[data-room]")) {
+      control.setAttribute("aria-current", String(control.dataset.room === room));
+   }
+
+   byId("variant-name").textContent = `${key} · ${designs[design].name}`;
+   byId("room-signal").hidden = !unreadRoom;
+   byId("private-signal").hidden = !unreadPrivate;
+   tabs.room.setAttribute("aria-label", unreadRoom ? "Room, unread room message" : "Room");
+   byId("tab-count").textContent = count;
+   byId("tab-count").hidden = key !== "A" || count === 0;
+   const tabLabel = ["Conversation"];
+   if (key === "A" && count) tabLabel.push(`${count} pending ${count === 1 ? "invitation" : "invitations"}`);
+   if (unreadPrivate) tabLabel.push("unread private message");
+   tabs.conversation.setAttribute("aria-label", tabLabel.join(", "));
+   byId("toast").hidden = key !== "A" || view !== "room" || !pending.includes(toastGuest);
+   byId("toast-title").textContent = toastGuest ? `${toastGuest} invited you` : "";
+
+   byId("banner").hidden = key !== "B" || count === 0;
+   byId("banner-title").textContent = count === 1 ? `${pending[0]} invited you` : `${count} pending invitations`;
+
+   byId("inbox").hidden = key !== "C";
+   byId("inbox").setAttribute("aria-expanded", String(key === "C" && inboxOpen));
+   byId("inbox").setAttribute("aria-label", `Invites, ${count} pending`);
+   byId("inbox-count").textContent = count;
+   byId("inbox-count").hidden = count === 0;
+   byId("inbox-panel").hidden = key !== "C" || !inboxOpen;
+   byId("inbox-list").replaceChildren(...(count
+      ? pending.map(guest => textElement("li", `${guest} invited you.`))
+      : [textElement("li", "No pending invitations.")]));
+
+   byId("simulate").disabled = Boolean(accepted) || pending.length === guests.length;
+   renderInvitations();
+}
+
+function reset() {
+   view = "room";
+   room = "General";
+   pending = [guests[0]];
+   accepted = undefined;
+   toastGuest = guests[0];
+   inboxOpen = false;
+   roomMessage = privateMessage = unreadRoom = unreadPrivate = false;
+   byId("draft").value = "";
+   byId("announcement").textContent = "";
+   render();
+}
+
+tabs.room.addEventListener("click", () => selectView("room"));
+tabs.conversation.addEventListener("click", () => selectView("conversation"));
+for (const review of document.querySelectorAll(".review")) {
+   review.addEventListener("click", () => selectView("conversation", true));
+}
+for (const button of document.querySelectorAll("[data-room]")) {
+   button.addEventListener("click", () => {
+      room = button.dataset.room;
+      selectView("room");
+   });
+}
+byId("dismiss").addEventListener("click", () => {
+   toastGuest = undefined;
+   render();
+   tabs.conversation.focus();
+});
+byId("inbox").addEventListener("click", () => {
+   inboxOpen = !inboxOpen;
+   render();
+});
+byId("previous").addEventListener("click", () => variant(-1));
+byId("next").addEventListener("click", () => variant(1));
+byId("reset").addEventListener("click", reset);
+byId("simulate-room").addEventListener("click", () => {
+   roomMessage = true;
+   unreadRoom = view !== "room";
+   byId("announcement").textContent = "New room message.";
+   render();
+});
+byId("simulate-private").addEventListener("click", () => {
+   privateMessage = true;
+   unreadPrivate = view !== "conversation";
+   byId("announcement").textContent = "New private message.";
+   render();
+});
+byId("simulate").addEventListener("click", () => {
+   const guest = guests.find(item => !pending.includes(item));
+   if (!guest || accepted) return;
+   pending.push(guest);
+   toastGuest = guest;
+   byId("announcement").textContent = `${guest} invited you to a conversation.`;
+   render();
+});
+document.addEventListener("keydown", event => {
+   if (event.key === "Escape" && inboxOpen) {
+      inboxOpen = false;
+      render();
+      byId("inbox").focus();
+   }
+   if (event.altKey || event.ctrlKey || event.metaKey
+       || event.target?.closest?.("input, textarea, [contenteditable], select")) return;
+   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      variant(event.key === "ArrowLeft" ? -1 : 1);
+   }
+});
+reset();
+</script>
+</body>
+</html>

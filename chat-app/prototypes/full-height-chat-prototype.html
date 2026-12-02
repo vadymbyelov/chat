@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en" data-design="A">
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+   <title>Full-height chat prototype · Local Chat</title>
+   <link rel="stylesheet" href="../src/main/resources/static/chat.css">
+   <style>
+      html,body { margin: 0; height: 100%; }
+      body { overflow: hidden; }
+      .preview { height: 100vh; height: 100dvh; box-sizing: border-box; display: grid; place-items: center; padding: var(--preview-padding, 0); }
+      .preview[data-size="short"], .preview[data-size="phone"] { --preview-padding: .4rem; }
+      .stage { container: chat-stage / inline-size; width: 100%; height: 100%; min-height: 0; min-width: 0; position: relative; }
+      .preview[data-size="short"] .stage { height: min(100%, 460px); width: min(100%, 960px); }
+      .preview[data-size="phone"] .stage { height: min(100%, 750px); width: min(100%, 390px); }
+      .prototype-chat {
+         width: 100%; height: 100%; min-height: 0; margin: 0; border: 0; border-radius: 0;
+         grid-template-columns: clamp(10rem, 17vw, 14.4rem) minmax(0, 1fr);
+         grid-template-rows: minmax(0, 1fr);
+      }
+      .prototype-chat .sidebar { min-height: 0; overflow-y: auto; }
+      .prototype-chat .workspace { min-height: 0; }
+      .prototype-chat .conversation { min-height: 0; }
+      .prototype-chat .transcript { min-height: 0; overscroll-behavior: contain; padding-bottom: 3.6rem; }
+      .prototype-chat .message-content { max-width: 66ch; }
+      .prototype-chat .compose-area { position: relative; background: #fff; padding-bottom: max(.85rem, env(safe-area-inset-bottom)); }
+      .prototype-chat .conversation-header { min-height: 60px; padding-block: .8rem; }
+      .prototype-chat .compose-row textarea { max-height: min(8rem, 28dvh); }
+      .prototype-chat .compose-area label { display: block; }
+      .reading-edge { width: 100%; }
+      .sample-list { list-style: none; margin: 0; padding: 0; }
+
+      [data-design="B"] .prototype-chat {
+         width: min(100% - 1.5rem, 1160px); height: calc(100% - 1.5rem); margin: .75rem auto;
+         border: 1px solid #d3e1de; border-radius: 19px; box-shadow: 0 12px 36px #253f3820;
+      }
+
+      [data-design="C"] .prototype-chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+      [data-design="C"] .sidebar { flex-direction: row; align-items: center; justify-content: space-between; gap: .8rem; padding: .65rem clamp(.75rem, 3vw, 2rem); }
+      [data-design="C"] .sidebar h1 { margin: 0; font-size: 1.2rem; white-space: nowrap; }
+      [data-design="C"] .sidebar h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      [data-design="C"] .sidebar ul { display: flex; gap: .3rem; }
+      [data-design="C"] .sidebar li + li { margin: 0; }
+      [data-design="C"] .sidebar .room { padding: .35rem .55rem; }
+      [data-design="C"] .identity { position: static; border: 0; padding: 0; margin: 0; }
+      [data-design="C"] .identity small { display: none; }
+      [data-design="C"] .workspace { background: #f8fbfa; }
+      [data-design="C"] .workspace > .views { justify-content: center; background: #fff; }
+      [data-design="C"] .conversation-header { background: #fff; }
+      [data-design="C"] .reading-edge { width: min(100%, 740px); margin-inline: auto; }
+      [data-design="C"] .transcript { padding-top: 0; }
+      [data-design="C"] .transcript .reading-edge { min-height: 100%; background: #fff; padding: 1.35rem clamp(.6rem, 3vw, 1.65rem); border-inline: 1px solid var(--line); }
+
+      .prototype-bar {
+         position: absolute; z-index: 3; inset: auto auto calc(100% + .32rem) 50%;
+         transform: translateX(-50%); display: flex; gap: .4rem; align-items: center; padding: .38rem;
+         max-width: calc(100% - .6rem); border: 1px solid #446663; border-radius: .8rem;
+         background: #173534; color: #effbf7; box-shadow: 0 6px 22px #133c3c3b;
+      }
+      .prototype-bar button, .prototype-bar select { border: 1px solid #5d837e; border-radius: .46rem; background: #244745; color: inherit; padding: .35rem .5rem; font: inherit; font-size: .82rem; }
+      .prototype-variant { white-space: nowrap; text-align: center; font-size: .83rem; font-weight: 720; }
+      .prototype-label { display: block; color: #b7dcd1; font-size: .68rem; font-weight: 620; }
+      .prototype-bar label { position: relative; display: flex; gap: .32rem; align-items: center; white-space: nowrap; color: #e4f1ed; font-size: .78rem; }
+
+      @container chat-stage (max-width: 650px) {
+         [data-design] .prototype-chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+         .prototype-chat .sidebar { position: relative; padding: .6rem .85rem; }
+         .prototype-chat .sidebar h1 { margin: 0 6rem .45rem 0; font-size: 1.15rem; }
+         .prototype-chat .sidebar h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+         .prototype-chat .sidebar ul { display: flex; flex-wrap: wrap; gap: .28rem; }
+         .prototype-chat .sidebar li + li { margin: 0; }
+         .prototype-chat .sidebar .room { padding: .28rem .52rem; }
+         .prototype-chat .identity { position: absolute; inset: .65rem .85rem auto auto; margin: 0; padding: 0; border: 0; }
+         .prototype-chat .identity small, .prototype-chat .identity-icon { display: none; }
+         .prototype-chat .views, .prototype-chat .conversation-header, .prototype-chat .transcript, .prototype-chat .compose-area { padding-inline: .85rem; }
+         .prototype-chat .conversation-header { min-height: 48px; padding-block: .55rem; }
+         [data-design="B"] .prototype-chat { width: calc(100% - .5rem); height: calc(100% - .5rem); margin: .25rem auto; border-radius: 12px; }
+         [data-design="C"] .sidebar { flex-wrap: wrap; gap: .35rem 1rem; }
+         [data-design="C"] .sidebar h1 { flex-basis: 100%; margin: 0; }
+         [data-design="C"] .identity { position: absolute; right: .85rem; top: .65rem; }
+      }
+      @container chat-stage (max-width: 440px) {
+         .prototype-bar label span { display: none; }
+         .prototype-bar { gap: .25rem; }
+         .prototype-bar button, .prototype-bar select { padding-inline: .35rem; }
+      }
+      @media (max-height: 430px) {
+         .prototype-chat .sidebar { padding-block: .4rem; }
+         .prototype-chat .sidebar h1 { margin-bottom: .35rem; }
+         .prototype-chat .conversation-header { min-height: 42px; padding-block: .32rem; }
+         .prototype-chat .compose-area { padding-top: .45rem; }
+      }
+   </style>
+</head>
+<body>
+<div class="preview" id="preview" data-size="window">
+   <div class="stage" id="stage">
+      <main class="chat prototype-chat">
+         <aside class="sidebar">
+            <h1>Local Chat</h1>
+            <nav aria-label="Rooms">
+               <h2>Rooms</h2>
+               <ul>
+                  <li><button class="room" data-room="General" aria-current="true">General</button></li>
+                  <li><button class="room" data-room="Java" aria-current="false">Java</button></li>
+               </ul>
+            </nav>
+            <div class="identity"><span class="identity-icon" aria-hidden="true"></span><span><strong>Guest 2</strong><small>You</small></span></div>
+         </aside>
+         <div class="workspace">
+            <nav class="views" aria-label="Chat views">
+               <button id="room-tab" aria-pressed="true" aria-controls="chat-view">Room</button>
+               <button id="conversation-tab" aria-pressed="false" aria-controls="chat-view">Conversation</button>
+            </nav>
+            <section class="conversation" id="chat-view" aria-labelledby="view-title">
+               <header class="conversation-header">
+                  <h2 id="view-title">General</h2><p class="status" data-state="ready">Connected</p>
+               </header>
+               <div class="transcript" id="transcript" tabindex="0" aria-label="Messages">
+                  <div class="reading-edge"><ol id="message-list" class="sample-list"></ol></div>
+               </div>
+               <footer class="compose-area">
+                  <form id="composer" class="reading-edge">
+                     <label for="draft" id="compose-label">Message</label>
+                     <div class="compose-row">
+                        <textarea id="draft" rows="2" placeholder="Write a message"></textarea>
+                        <button class="primary" id="send" disabled>Send</button>
+                     </div>
+                  </form>
+                  <div class="prototype-bar" role="group" aria-label="Prototype controls">
+                     <button id="previous" aria-label="Previous layout">‹</button>
+                     <div class="prototype-variant"><span class="prototype-label">Full-height prototype</span><span id="variant-name"></span></div>
+                     <button id="next" aria-label="Next layout">›</button>
+                     <label for="size"><span>Preview size</span>
+                        <select id="size" aria-label="Preview size">
+                           <option value="window">Window</option><option value="short">Short window</option><option value="phone">Phone</option>
+                        </select>
+                     </label>
+                  </div>
+               </footer>
+            </section>
+         </div>
+      </main>
+   </div>
+</div>
+<script>
+"use strict";
+
+const layouts = [
+   { key: "A", name: "Full bleed" },
+   { key: "B", name: "Inset frame" },
+   { key: "C", name: "Reading column" }
+];
+const get = id => document.getElementById(id);
+const transcript = get("transcript");
+const draft = get("draft");
+const samples = [
+   "Is everyone able to see the latest changes?",
+   "Yes, I have the new build open.",
+   "I’m checking the room and conversation views.",
+   "The conversation view is working on my end.",
+   "Can you try it with a shorter window?",
+   "The header and message box are still visible.",
+   "I’m scrolling through the earlier messages now.",
+   "That’s what I wanted to check.",
+   "A narrower window should wrap the messages too.",
+   "I’ve got it open beside my terminal. I can still send messages.",
+   "How does it look on a phone?",
+   "The room list fits above the transcript.",
+   "Good. I’ll keep checking the narrow layout.",
+   "I’m back on the desktop view now.",
+   "Let’s try one last message.",
+   "Ready when you are."
+];
+const messages = {
+   General: samples.map((body, index) => ({ sender: index % 2 ? "Guest 2" : "Guest 1", body })),
+   Java: samples.slice(3, 11).map((body, index) => ({ sender: index % 2 ? "Guest 2" : "Guest 3", body })),
+   Conversation: samples.slice(8, 15).map((body, index) => ({ sender: index % 2 ? "Guest 2" : "Guest 1", body }))
+};
+const drafts = {};
+let room = "General";
+let view = "room";
+let followLatest = true;
+let index = Math.max(0, layouts.findIndex(layout => layout.key === new URL(location.href).searchParams.get("variant")));
+
+function element(tag, text, className) {
+   const node = document.createElement(tag);
+   node.textContent = text;
+   if (className) node.className = className;
+   return node;
+}
+
+function activeTranscript() {
+   return view === "room" ? room : "Conversation";
+}
+
+function showLatest() {
+   if (followLatest) transcript.scrollTop = transcript.scrollHeight;
+}
+
+function renderMessages() {
+   const rows = messages[activeTranscript()].map(({ sender, body }) => {
+      const item = element("li", "", "message");
+      const avatar = element("span", sender.split(" ").at(-1), "avatar");
+      avatar.setAttribute("aria-hidden", "true");
+      const content = element("div", "", "message-content");
+      const author = element("p", "", "byline");
+      author.append(element("strong", sender));
+      content.append(author, element("p", body, "body"));
+      item.append(avatar, content);
+      return item;
+   });
+   get("message-list").replaceChildren(...rows);
+   showLatest();
+}
+
+function updateComposer() {
+   get("send").disabled = !draft.value.trim();
+}
+
+function select(target, nextRoom = room) {
+   drafts[activeTranscript()] = draft.value;
+   view = target;
+   room = nextRoom;
+   for (const control of document.querySelectorAll("[data-room]")) {
+      control.setAttribute("aria-current", String(control.dataset.room === room));
+   }
+   get("room-tab").setAttribute("aria-pressed", String(view === "room"));
+   get("conversation-tab").setAttribute("aria-pressed", String(view === "conversation"));
+   get("view-title").textContent = view === "room" ? room : "Conversation with Guest 1";
+   get("compose-label").textContent = view === "room" ? "Message" : "Private message";
+   draft.placeholder = view === "room" ? "Write a message" : "Write a private message";
+   draft.value = drafts[activeTranscript()] ?? "";
+   updateComposer();
+   followLatest = true;
+   renderMessages();
+}
+
+function renderLayout() {
+   const layout = layouts[index];
+   document.documentElement.dataset.design = layout.key;
+   get("variant-name").textContent = `${layout.key} · ${layout.name}`;
+   requestAnimationFrame(showLatest);
+}
+
+function cycle(offset) {
+   index = (index + offset + layouts.length) % layouts.length;
+   const url = new URL(location.href);
+   url.searchParams.set("variant", layouts[index].key);
+   history.replaceState(null, "", url);
+   renderLayout();
+}
+
+get("previous").addEventListener("click", () => cycle(-1));
+get("next").addEventListener("click", () => cycle(1));
+get("size").addEventListener("change", event => {
+   get("preview").dataset.size = event.target.value;
+   requestAnimationFrame(showLatest);
+});
+get("room-tab").addEventListener("click", () => select("room"));
+get("conversation-tab").addEventListener("click", () => select("conversation"));
+for (const control of document.querySelectorAll("[data-room]")) {
+   control.addEventListener("click", () => select("room", control.dataset.room));
+}
+draft.addEventListener("input", updateComposer);
+get("composer").addEventListener("submit", event => {
+   event.preventDefault();
+   const body = draft.value.trim();
+   if (!body) return;
+   messages[activeTranscript()].push({ sender: "Guest 2", body });
+   draft.value = "";
+   updateComposer();
+   followLatest = true;
+   renderMessages();
+   draft.focus();
+});
+transcript.addEventListener("scroll", () => {
+   followLatest = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 4;
+});
+document.addEventListener("keydown", event => {
+   if (event.altKey || event.ctrlKey || event.metaKey
+       || event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      cycle(event.key === "ArrowLeft" ? -1 : 1);
+   }
+});
+
+renderLayout();
+renderMessages();
+</script>
+</body>
+</html>

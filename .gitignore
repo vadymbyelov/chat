@@ -1,0 +1,6 @@
+/.local/
+/.scratch/
+/.idea/
+.env
+*.log
+.DS_Store

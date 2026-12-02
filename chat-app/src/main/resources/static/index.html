@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+   <meta name="color-scheme" content="light">
+   <title>Local Chat</title>
+   <link rel="stylesheet" href="/chat.css">
+   <script defer src="/webjars/stomp__stompjs/7.3.0/bundles/stomp.umd.min.js"></script>
+   <script defer src="/conversation.js"></script>
+   <script defer src="/chat.js"></script>
+</head>
+<body>
+   <main class="chat chat--reading">
+      <header class="sidebar">
+         <h1>Local Chat</h1>
+         <nav aria-label="Rooms">
+            <h2>Rooms</h2>
+            <ul id="rooms"></ul>
+         </nav>
+         <div class="identity" id="identity" hidden>
+            <span class="identity-icon" id="identity-icon" aria-hidden="true"></span>
+            <strong id="guest" tabindex="-1"></strong>
+            <button class="change-name" id="change-name" type="button" aria-haspopup="dialog" hidden>Change name</button>
+         </div>
+      </header>
+      <div class="workspace">
+         <nav class="views" aria-label="Chat views">
+            <button type="button" id="room-view-button" aria-pressed="true" aria-controls="room-view">
+               Room<span class="signal" id="room-unread" aria-hidden="true" hidden></span>
+            </button>
+            <button type="button" id="conversation-view-button" aria-pressed="false"
+               aria-controls="conversation-view">
+               Conversation<span class="signal signal-invite signal-count" id="invitation-count" aria-hidden="true" hidden></span><span
+                  class="signal signal-private" id="conversation-unread" aria-hidden="true" hidden></span>
+            </button>
+            <button type="button" id="conversation-end-indicator"
+               aria-controls="conversation-view" hidden>End notice</button>
+         </nav>
+         <section class="conversation" id="room-view" aria-labelledby="room-name">
+            <header class="conversation-header">
+               <div class="reading-column reading-header">
+                  <h2 id="room-name">Chat</h2>
+                  <p class="status" id="status" role="status">Connecting</p>
+               </div>
+            </header>
+            <section id="invitation-toast" aria-labelledby="invitation-toast-title" hidden>
+               <span class="invitation-toast-mark" aria-hidden="true"><span class="signal signal-invite"></span></span>
+               <div class="invitation-toast-copy">
+                  <strong id="invitation-toast-title"></strong>
+                  <p>Private conversation</p>
+               </div>
+               <button type="button" class="secondary" id="invitation-toast-review"
+                  aria-controls="conversation-view">Review</button>
+               <button type="button" id="invitation-toast-dismiss"
+                  aria-label="Dismiss invitation alert">×</button>
+            </section>
+            <div class="transcript" id="transcript" tabindex="0" role="log" aria-label="Messages">
+               <div class="reading-column reading-transcript">
+                  <p id="empty" class="empty">Messages will appear here.</p>
+                  <ol id="messages"></ol>
+               </div>
+            </div>
+            <footer class="compose-area">
+               <div class="reading-column">
+                  <p id="error" class="error" role="alert" aria-atomic="true"></p>
+                  <div id="unconfirmed" aria-live="polite"></div>
+                  <form id="composer">
+                     <label for="text">Message</label>
+                     <div class="compose-row">
+                        <textarea id="text" rows="2" placeholder="Write a message"></textarea>
+                        <button id="send" class="primary" disabled>Send</button>
+                     </div>
+                  </form>
+               </div>
+            </footer>
+         </section>
+         <section class="conversation" id="conversation-view" aria-labelledby="private-title" hidden>
+            <header class="conversation-header">
+               <div class="reading-column reading-header">
+                  <h2 id="private-title" tabindex="-1">Conversation</h2>
+                  <button type="button" id="conversation-exit" class="secondary exit" hidden>Exit</button>
+               </div>
+            </header>
+            <div class="transcript" id="private-transcript" tabindex="0">
+               <div class="reading-column reading-transcript">
+                  <p id="conversation-status" class="empty" role="status"></p>
+                  <p id="conversation-error" class="error" role="alert" aria-atomic="true"></p>
+                  <div id="conversation-notices" role="group" aria-label="End notices"></div>
+                  <div id="conversation-invitations" role="group" aria-label="Invitations"></div>
+                  <div id="conversation-lobby">
+                     <h3>Guests in this room</h3>
+                     <p class="empty" id="conversation-no-guests">No other guests are online in this room.</p>
+                     <ul id="conversation-guests" class="conversation-items"></ul>
+                  </div>
+                  <ol id="private-messages" class="conversation-items" role="log" aria-label="Conversation messages"></ol>
+                  <p id="private-empty" class="empty" hidden>Messages will appear here.</p>
+               </div>
+            </div>
+            <footer class="compose-area" id="conversation-compose-area" hidden>
+               <form id="conversation-composer" class="reading-column">
+                  <label for="conversation-text">Private message</label>
+                  <div class="compose-row">
+                     <textarea id="conversation-text" rows="2" placeholder="Write a private message"></textarea>
+                     <button id="conversation-send" class="primary" disabled>Send</button>
+                  </div>
+               </form>
+            </footer>
+         </section>
+         <p id="conversation-announcement" class="visually-hidden" role="status"></p>
+      </div>
+   </main>
+   <dialog id="name-dialog" aria-labelledby="name-title">
+      <h2 id="name-title">Change display name</h2>
+      <p id="name-help">You can save a new name once per session.</p>
+      <form id="name-form">
+         <label for="display-name">Display name</label>
+         <input id="display-name" autocomplete="off" placeholder="Enter a name"
+            aria-describedby="name-help name-error" autofocus>
+         <p id="name-error" class="error" role="alert" aria-atomic="true"></p>
+         <div class="name-actions">
+            <button type="button" id="cancel-name" class="secondary">Cancel</button>
+            <button type="submit" id="save-name" class="primary">Save name</button>
+         </div>
+      </form>
+   </dialog>
+</body>
+</html>

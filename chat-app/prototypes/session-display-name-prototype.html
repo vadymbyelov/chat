@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Session display name prototype · Local Chat</title>
+<style>
+:root{font:16px/1.5 Inter,system-ui,sans-serif;color:#17312f;background:#eef4f2}
+*{box-sizing:border-box}body{margin:0}main{max-width:1040px;margin:auto;padding:34px 20px 42px}
+h1,h2,h3,p,dl{margin:0}h1{font-size:clamp(1.8rem,4.5vw,2.55rem);line-height:1.15;letter-spacing:-.045em}
+h2{font-size:1.16rem}h3{font-size:1rem}p{margin-top:6px}
+.badge{margin:0 0 6px;color:#3f635b;font-size:.85rem;font-weight:700}
+.muted{color:#415d57}
+.panel{background:#fff;border:1px solid #bbd0ca;border-radius:14px;padding:17px;min-width:0}
+.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:20px}
+.panel + section:not(.panel),main>section.panel{margin-top:18px}
+dt{font-size:.86rem;color:#415d57}dd{margin:0;font-weight:670;overflow-wrap:anywhere}
+.actions{display:flex;flex-wrap:wrap;gap:.48rem;margin-top:9px}
+button,input{font:inherit}button,input{border:1px solid #678c82;border-radius:7px;background:white;color:inherit;padding:.38rem .6rem}
+button{cursor:pointer;color:#10584b}button:hover,button[aria-pressed="true"]{background:#e2f1eb}
+button.primary{background:#176452;border-color:#176452;color:white}
+button.primary:hover{background:#124e43}button:disabled,input:disabled{opacity:.62;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid #127363;outline-offset:2px}
+label{display:block;font-size:.88rem;font-weight:650}
+form{margin-top:14px}form input{width:100%;margin-top:.3rem}
+.chat-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem;margin-top:20px;padding:.65rem .85rem;border-radius:12px;background:#142e32;color:#f4fbf9}
+.identity{display:flex;align-items:center;gap:.5rem;min-width:0}.identity strong{overflow-wrap:anywhere}
+.avatar{display:grid;place-items:center;flex:0 0 auto;width:2rem;height:2rem;border-radius:.6rem;background:#cceee5;color:#164d42;font-weight:750}
+.edit{padding:.27rem .48rem;background:#234246;color:#eafff8;border-color:#66827e;font-size:.8rem;white-space:nowrap}.edit:hover{background:#345653}
+.traces{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+dialog{width:min(420px,calc(100% - 2rem));padding:19px;border:1px solid #b9d4c9;border-radius:13px;color:inherit;box-shadow:0 16px 55px #10333140}
+dialog::backdrop{background:#102e30a0}
+.dialog-actions{justify-content:flex-end;margin-top:1rem}
+#name-error{color:#8c2e24;font-size:.9rem}#name-error:empty{margin:0}
+.views{display:grid;gap:.7rem;margin-top:10px}
+.peer{border:1px solid #d5e4df;padding:.6rem .75rem;border-radius:9px}
+.peer dl{margin-top:.45rem;display:grid;gap:.35rem}.peer dd{font-weight:590}
+#steps li{margin:.33rem 0}
+@media(max-width:690px){.columns{grid-template-columns:1fr}main{padding-top:24px}}
+</style>
+</head>
+<body>
+<main>
+   <header>
+      <p class="badge">Interactive prototype</p>
+      <h1>Display names</h1>
+      <p class="muted">Try changing your name in the chat header and watch what the other guests see.</p>
+   </header>
+   <div class="chat-bar" aria-label="Chat header">
+      <h2>Local Chat</h2>
+      <span># General</span>
+      <div class="identity">
+         <span class="avatar" id="avatar" aria-hidden="true">G</span>
+         <strong id="my-name" tabindex="-1"></strong>
+         <button type="button" class="edit" id="change-name" aria-haspopup="dialog">Change name</button>
+      </div>
+   </div>
+   <div class="columns">
+      <section class="panel" aria-labelledby="room-title">
+         <h2 id="room-title">Your Room</h2>
+         <p id="my-room-author"></p>
+         <p id="notice" role="status" class="traces"></p>
+      </section>
+      <section class="panel" aria-labelledby="other-title">
+         <h2 id="other-title">What other guests see</h2>
+         <div class="views">
+            <article class="peer">
+               <h3>Guest 2 · General</h3>
+               <dl>
+                  <div><dt>Room participants</dt><dd id="room-roster"></dd></div>
+                  <div><dt>Message already in the Room</dt><dd id="room-author"></dd></div>
+                  <div><dt>Open Conversation</dt><dd id="conversation-title"></dd></div>
+               </dl>
+            </article>
+            <article class="peer">
+               <h3>Guest 3 · Java</h3>
+               <dl>
+                  <div><dt>Known guest names</dt><dd id="other-room-names"></dd></div>
+               </dl>
+            </article>
+         </div>
+         <p class="muted">The two Rooms and open Conversation use sample data.</p>
+      </section>
+   </div>
+   <section class="panel" aria-labelledby="walk-title">
+      <h2 id="walk-title">Guided walkthroughs</h2>
+      <div id="scenarios" class="actions" role="group" aria-label="Choose a walkthrough"></div>
+      <p id="walk-description" class="muted">Choose a walkthrough or use Change name in the chat header.</p>
+      <ol id="steps"></ol>
+   </section>
+</main>
+<dialog id="name-dialog" aria-labelledby="dialog-title">
+   <h2 id="dialog-title">Change display name</h2>
+   <p class="muted" id="name-help">You can save a new name once per session.</p>
+   <form id="rename">
+      <label for="name">Display name</label>
+      <input id="name" autocomplete="off" placeholder="Enter a name" aria-describedby="name-help name-error" autofocus>
+      <p id="name-error" role="alert" aria-atomic="true"></p>
+      <div class="actions dialog-actions">
+         <button type="button" id="cancel-name">Cancel</button>
+         <button id="save" class="primary">Save name</button>
+      </div>
+   </form>
+</dialog>
+<script id="name-model">
+function initialState() {
+   return {
+      selected: 1,
+      nextId: 4,
+      hour: 0,
+      sessions: [{ id: 1, name: "Guest 1", locked: false }]
+   };
+}
+
+function selectedSession(state) {
+   return state.sessions.find(session => session.id === state.selected);
+}
+
+function transition(state, action) {
+   const session = selectedSession(state);
+   switch (action.type) {
+      case "rename": {
+         if (session.locked) return [state, "The name is already locked for this session."];
+         const name = action.name.trim();
+         if (!name) return [state, "Enter a display name. You can still save one for this session."];
+         if (name.toLowerCase().includes("guest")) return [state, "Choose a name without “Guest”. It’s reserved for automatically assigned names."];
+         if ([...name].length > 24) return [state, "Use 24 characters or fewer."];
+         if (state.sessions.some(item => item.id !== session.id && item.name.toLowerCase() === name.toLowerCase())) {
+            return [state, "That display name is already in use. Choose another name."];
+         }
+         if (name === session.name) return [state, "This is already your display name. Choose a different name to save."];
+         const sessions = state.sessions.map(item => item.id === session.id ? { ...item, name, locked: true } : item);
+         return [{ ...state, sessions }, `Your display name is now ${name}. Other guests see it immediately.`];
+      }
+      case "refresh":
+      case "reconnect":
+         return [state, `${session.name} is back in the same session. The name setting was preserved.`];
+      case "server-restart":
+         return [state, `${session.name} returned after a simulated server restart with the same display name.`];
+      case "new-session": {
+         const id = state.nextId;
+         const next = { id, name: `Guest ${id}`, locked: false };
+         return [{ ...state, selected: id, nextId: id + 1, sessions: [...state.sessions, next] },
+            `${next.name} opened a new session and can choose a name.`];
+      }
+      case "offline": {
+         const sessions = state.sessions.map(item => item.id === session.id ? { ...item, offlineSince: state.hour } : item);
+         return [{ ...state, sessions }, `${session.name} went offline.`];
+      }
+      case "advance-time": {
+         const hour = state.hour + 24;
+         const sessions = state.sessions.map(item =>
+            item.offlineSince !== undefined && hour - item.offlineSince >= 24
+               ? { ...item, name: `Guest ${item.id}`, locked: false } : item);
+         return [{ ...state, hour, sessions }, "The 24-hour name reservation expired. The Conversation is still open."];
+      }
+      case "return-original": {
+         const sessions = state.sessions.map(item => item.id === 1 ? { ...item, offlineSince: undefined } : item);
+         return [{ ...state, selected: 1, sessions }, "The original tab returned to the same Conversation with a fresh session."];
+      }
+   }
+   return [state, ""];
+}
+</script>
+<script>
+"use strict";
+
+const get = id => document.getElementById(id);
+const dialog = get("name-dialog");
+const input = get("name");
+let state = initialState();
+
+function node(tag, text) {
+   const result = document.createElement(tag);
+   result.textContent = text;
+   return result;
+}
+
+function button(label, callback) {
+   const control = node("button", label);
+   control.type = "button";
+   control.addEventListener("click", callback);
+   return control;
+}
+
+function render() {
+   const session = selectedSession(state);
+   const original = state.sessions[0];
+   get("my-name").textContent = session.name;
+   get("avatar").textContent = [...session.name][0].toUpperCase();
+   get("change-name").hidden = session.locked || session.offlineSince !== undefined;
+   const onlineNames = state.sessions.filter(item => item.offlineSince === undefined).map(item => item.name).join(", ");
+   get("room-roster").textContent = onlineNames || "No guests from the demo online.";
+   get("other-room-names").textContent = onlineNames || "No guests from the demo online.";
+   get("room-author").textContent = `${original.name}: Hello, everyone.`;
+   get("my-room-author").textContent = get("room-author").textContent;
+   get("conversation-title").textContent = `Conversation with ${original.name}`;
+}
+
+function clearNameError() {
+   get("name-error").textContent = "";
+   input.removeAttribute("aria-invalid");
+}
+
+function openNameDialog(value = "") {
+   input.value = value;
+   clearNameError();
+   if (!dialog.open) dialog.showModal();
+   input.focus();
+}
+
+function run(action) {
+   const [next, result] = transition(state, action);
+   const renamed = action.type === "rename" && next !== state;
+   if (action.type === "rename" && !renamed && !selectedSession(state).locked) {
+      if (!dialog.open) openNameDialog(action.name);
+      get("name-error").textContent = result;
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+   }
+   if (renamed && dialog.open) dialog.close();
+   state = next;
+   get("notice").textContent = result;
+   render();
+   if (renamed) get("my-name").focus();
+}
+
+get("change-name").addEventListener("click", () => openNameDialog());
+get("cancel-name").addEventListener("click", () => dialog.close());
+input.addEventListener("input", clearNameError);
+get("rename").addEventListener("submit", event => {
+   event.preventDefault();
+   run({ type: "rename", name: input.value });
+});
+
+const rename = { type: "rename", name: "Maya" };
+const scenarios = [
+   ["Rename", "Watch the Room roster, the existing message, and the private Conversation title update together.", [
+      ["Save “Maya”", rename]
+   ]],
+   ["Reserved name", "Try a name that contains “Guest” with mixed capitalization, then change it in the pop-up.", [
+      ["Try “some GuesT name”", { type: "rename", name: "some GuesT name" }]
+   ]],
+   ["Refresh and reconnect", "Check whether the display name and lock survive a refresh and reconnect in the same tab.", [
+      ["Save “Maya”", rename],
+      ["Refresh this tab", { type: "refresh" }],
+      ["Reconnect", { type: "reconnect" }],
+      ["Simulate a server restart", { type: "server-restart" }]
+   ]],
+   ["New session", "Open a fresh guest session alongside Maya. Each session has its own name, and the existing Conversation remains with Maya.", [
+      ["Save “Maya”", rename],
+      ["Open another session", { type: "new-session" }],
+      ["Save “Morgan” in the new session", { type: "rename", name: "Morgan" }]
+   ]],
+   ["Duplicate name", "Check whether a fresh guest can reuse Maya’s name by changing the capitalization.", [
+      ["Save “Maya”", rename],
+      ["Open another session", { type: "new-session" }],
+      ["Try “maya”", { type: "rename", name: "maya" }]
+   ]],
+   ["Name expiry", "Guest 2 stays online. Watch the name become available while the Conversation stays open.", [
+      ["Save “Maya”", rename],
+      ["Go offline in the original tab", { type: "offline" }],
+      ["Open another session", { type: "new-session" }],
+      ["Advance 24 hours", { type: "advance-time" }],
+      ["Save “Maya” in the new session", rename],
+      ["Return to the original tab", { type: "return-original" }]
+   ]]
+];
+
+for (const [label, description, steps] of scenarios) {
+   const choice = button(label, () => {
+      state = initialState();
+      input.value = "";
+      render();
+      get("notice").textContent = "";
+      for (const option of get("scenarios").children) option.setAttribute("aria-pressed", String(option === choice));
+      get("walk-description").textContent = description;
+      const list = get("steps");
+      list.replaceChildren(...steps.map(([title, action], index) => {
+         const row = node("li", "");
+         const step = button(title, () => {
+            run(action);
+            step.disabled = true;
+            const next = list.children[index + 1]?.firstElementChild;
+            if (next) {
+               next.disabled = false;
+               next.focus();
+            }
+         });
+         step.disabled = index > 0;
+         row.append(step);
+         return row;
+      }));
+   });
+   choice.setAttribute("aria-pressed", "false");
+   get("scenarios").append(choice);
+}
+
+render();
+</script>
+</body>
+</html>
