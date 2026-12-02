@@ -21,6 +21,7 @@ final class RoomLabelProofs
 
    private final SecretKeySpec key;
 
+   /** Loads or creates the persistent key used to sign Room label proofs. */
    RoomLabelProofs(ConversationStore store)
    {
       byte[] secret = store.transaction(() -> {
@@ -37,6 +38,7 @@ final class RoomLabelProofs
       key = new SecretKeySpec(secret, ALGORITHM);
    }
 
+   /** Signs the Room and Participant pair for use in later label refresh requests. */
    String issue(String roomId, String participantId)
    {
       try
@@ -52,6 +54,7 @@ final class RoomLabelProofs
       }
    }
 
+   /** Returns the Participant ID if the proof is valid for the Room, or {@code null} otherwise. */
    String participant(String roomId, String proof)
    {
       if (proof.length() != PROOF_LENGTH || proof.charAt(ID_LENGTH) != '.')

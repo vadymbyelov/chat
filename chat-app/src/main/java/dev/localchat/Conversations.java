@@ -33,12 +33,14 @@ final class Conversations
    private final Map<String, Invitation> invitations = new HashMap<>();
    private final Map<String, Long> pendingDisconnects = new HashMap<>();
 
+   /** Creates the Conversation service using the system UTC clock. */
    @Autowired
    Conversations(ConversationStore store, ObjectProvider<SimpMessagingTemplate> messages)
    {
       this(store, messages, Clock.systemUTC());
    }
 
+   /** Creates the service with a supplied clock and recovers persisted Conversation deadlines. */
    Conversations(ConversationStore store, ObjectProvider<SimpMessagingTemplate> messages, Clock clock)
    {
       this.store = store;
@@ -52,6 +54,7 @@ final class Conversations
       });
    }
 
+   /** Registers the Participant and updates Session and Conversation presence in one transaction. */
    synchronized SessionNames.Connected connect(String sessionId, String key, String participantId, SessionNames names)
    {
       if (key == null)
@@ -82,6 +85,7 @@ final class Conversations
       return connected;
    }
 
+   /** Updates the roster and notifies affected Invitation and Conversation peers of a label change. */
    synchronized void labelChanged(String key, String participantId, String label)
    {
       if (key == null)
@@ -121,6 +125,7 @@ final class Conversations
       }
    }
 
+   /** Updates the Participant's Room presence and refreshes the affected rosters. */
    synchronized void join(String sessionId, String roomId)
    {
       Presence guest = sessions.get(sessionId);
@@ -138,6 +143,7 @@ final class Conversations
       roster(roomId);
    }
 
+   /** Removes socket presence, records the offline time, and cancels pending Invitations. */
    synchronized void disconnect(String sessionId)
    {
       Presence guest = sessions.remove(sessionId);
@@ -160,6 +166,7 @@ final class Conversations
       roster(guest.roomId);
    }
 
+   /** Persists a Conversation's offline start once neither Participant is connected. */
    private void recordDisconnects() throws SQLException
    {
       for (var disconnected : pendingDisconnects.entrySet())
@@ -177,6 +184,7 @@ final class Conversations
       }
    }
 
+   /** Records pending disconnects, applies Conversation deadlines, and updates the checkpoint. */
    @Scheduled(fixedDelay = 5000, scheduler = "conversationCleanupScheduler")
    synchronized void cleanUp()
    {
@@ -190,12 +198,14 @@ final class Conversations
       pendingDisconnects.clear();
    }
 
+   /** Runs a final Conversation cleanup before shutdown. */
    @PreDestroy
    synchronized void shutDown()
    {
       cleanUp();
    }
 
+   /** Routes a private command from a connected Participant to its handler. */
    synchronized void command(String sessionId, String action, String id, String request, String text)
    {
       Presence guest = sessions.get(sessionId);
@@ -215,6 +225,7 @@ final class Conversations
       }
    }
 
+   /** Replays the open Conversation and transcript and reports any pending end notices. */
    private void sync(Presence guest, String previous)
    {
       long now = clock.millis();
@@ -267,6 +278,7 @@ final class Conversations
          snapshot.notices().stream().map(ConversationStore.End::id).toList());
    }
 
+   /** Offers a Conversation to an eligible Participant in the same Room. */
    private void invite(Presence from, String target)
    {
       Presence to = sessions.values().stream().filter(guest -> guest.publicId.equals(target)).findFirst().orElse(null);
@@ -295,6 +307,7 @@ final class Conversations
       emit(from, "conversation-invited", id, new InvitationGuest(to.publicId, to.label, to.roomId));
    }
 
+   /** Validates an Invitation response and opens a Conversation on acceptance. */
    private void respond(Presence to, String action, String id)
    {
       Invitation invitation = invitations.get(id);
@@ -333,6 +346,7 @@ final class Conversations
       emitOpen(to, conversation.id(), new Guest(from.publicId, from.label));
    }
 
+   /** Stores a private message idempotently and delivers it to the sender and online peer. */
    private void send(Presence from, String id, String request, String text)
    {
       if (!ChatSessions.validRequest(request))
@@ -371,6 +385,7 @@ final class Conversations
       emit(from, "conversation-sent", id, request);
    }
 
+   /** Closes a Conversation or acknowledges an existing end notice. */
    private void end(Presence guest, String action, String id)
    {
       long now = clock.millis();
@@ -419,6 +434,7 @@ final class Conversations
       }
    }
 
+   /** Sends each connected Participant the other available roster entries in their Room. */
    private void roster(String roomId)
    {
       if (roomId == null)
@@ -435,11 +451,13 @@ final class Conversations
       }
    }
 
+   /** Tests whether both Participants are present in the same Room. */
    private static boolean sameRoom(Presence first, Presence second)
    {
       return first != null && second != null && first.roomId != null && first.roomId.equals(second.roomId);
    }
 
+   /** Removes all pending Invitations involving the Participant. */
    private void cancelInvitations(Presence guest)
    {
       var cancelled = invitations.values().stream()
@@ -450,6 +468,7 @@ final class Conversations
       }
    }
 
+   /** Removes an Invitation and notifies both Participants of the outcome. */
    private void finishInvitation(Invitation invitation, String message)
    {
       invitations.remove(invitation.id());
@@ -457,12 +476,14 @@ final class Conversations
       emit(invitation.to(), "conversation-invitation-removed", invitation.id(), message);
    }
 
+   /** Returns the Participant's assigned Guest label for durable Conversation records. */
    private String assignedLabel(Presence guest) throws SQLException
    {
       var participant = SessionNames.find(store, guest.publicId);
       return participant == null ? guest.label : participant.assignedLabel();
    }
 
+   /** Resolves a Conversation member's public ID and label as of the given time. */
    private Guest displayGuest(ConversationStore.Conversation conversation, String key, long now) throws SQLException
    {
       String participantId = SessionNames.participantId(key);
@@ -470,32 +491,38 @@ final class Conversations
       return new Guest(participantId, participant == null ? conversation.label(key) : participant.label());
    }
 
+   /** Combines a stored line with its sender's current public identity for delivery. */
    private static PrivateMessage privateMessage(ConversationStore.ChatLine line, Guest sender)
    {
       return new PrivateMessage(line.id(), sender.id(), sender.label(), line.text(), line.sentAt());
    }
 
+   /** Signals an open Conversation and identifies the other Participant. */
    private void emitOpen(Presence guest, String id, Guest other)
    {
       emit(guest, new Event("conversation-open", id, other.label(), false, other.id()));
    }
 
+   /** Sends the Conversation end state with recipient-specific acknowledgement details. */
    private void emitEnd(Presence guest, ConversationStore.End end)
    {
       emit(guest, "conversation-ended", end.id(),
          new EndNotice(end.automatic(), end.owesAck(guest.key), end.expiresAt()));
    }
 
+   /** Sends a private Conversation error to the affected Participant. */
    private void error(Presence guest, String id, String message)
    {
       emit(guest, "conversation-error", id, message);
    }
 
+   /** Builds and sends a standard Conversation event. */
    private void emit(Presence guest, String type, String id, Object data)
    {
       emit(guest, new Event(type, id, data, false, null));
    }
 
+   /** Delivers a Conversation event if the recipient has an online presence. */
    private void emit(Presence guest, Event event)
    {
       if (guest != null)
@@ -512,6 +539,7 @@ final class Conversations
       private String label;
       private String roomId;
 
+      /** Creates socket presence with the Participant's stored key and public identity. */
       private Presence(String sessionId, String key, String publicId, String label)
       {
          this.sessionId = sessionId;

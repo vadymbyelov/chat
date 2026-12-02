@@ -22,6 +22,7 @@ class SessionNamesTest
    @TempDir
    Path directory;
 
+   /** Checks that name reservations and locks survive restart and expire at the exact offline deadline. */
    @Test
    void preservesTheNameAndLockAcrossRestartAndExpiresAtTheOfflineDeadline() throws Exception
    {
@@ -67,6 +68,7 @@ class SessionNamesTest
       }
    }
 
+   /** Checks that competing claims for case variants yield exactly one reservation. */
    @Test
    void makesExactlyOneConcurrentCaseInsensitiveClaim() throws Exception
    {
@@ -91,6 +93,7 @@ class SessionNamesTest
       }
    }
 
+   /** Checks that a failed Conversation connect does not extend a name reservation. */
    @Test
    void failedConversationConnectLeavesTheNameExpiryDeadlineIntact() throws Exception
    {
@@ -118,6 +121,7 @@ class SessionNamesTest
       }
    }
 
+   /** Checks Unicode case folding and name validation against both legacy and new claims. */
    @Test
    void appliesUnicodeNameRulesToExistingReservationsAndNewClaims() throws Exception
    {
@@ -143,6 +147,7 @@ class SessionNamesTest
       }
    }
 
+   /** Checks that migration preserves assigned Guest labels for existing Conversation members. */
    @Test
    void preservesAssignedNamesFromExistingConversationsOnUpgrade() throws Exception
    {
@@ -167,23 +172,27 @@ class SessionNamesTest
    {
       private Instant now = Instant.parse("2026-01-01T12:00:00Z");
 
+      /** Moves the test clock forward by the supplied duration. */
       void advance(Duration elapsed)
       {
          now = now.plus(elapsed);
       }
 
+      /** Returns UTC as the test clock's time zone. */
       @Override
       public ZoneId getZone()
       {
          return ZoneOffset.UTC;
       }
 
+      /** Returns a fixed clock at the current test instant in the supplied zone. */
       @Override
       public Clock withZone(ZoneId zone)
       {
          return Clock.fixed(now, zone);
       }
 
+      /** Returns the current instant on the manually controlled clock. */
       @Override
       public Instant instant()
       {

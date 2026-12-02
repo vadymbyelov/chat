@@ -54,6 +54,7 @@ class ChatSessions implements ExecutorChannelInterceptor
    private final Map<String, String> connectionByParticipant = new HashMap<>();
    private final Map<String, SessionNames.Participant> pendingLabels = new LinkedHashMap<>();
 
+   /** Wires STOMP session management to the broker, Conversations, and display-name storage. */
    ChatSessions(ObjectProvider<SimpleBrokerMessageHandler> broker,
                 ObjectProvider<SimpMessagingTemplate> messages, Conversations conversations, SessionNames names,
                 RoomLabelProofs roomLabelProofs)
@@ -65,6 +66,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       this.roomLabelProofs = roomLabelProofs;
    }
 
+   /** Rejects unsupported client commands, destinations, and credentials before dispatch. */
    @Override
    public Message<?> preSend(Message<?> message, MessageChannel channel)
    {
@@ -107,6 +109,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       return message;
    }
 
+   /** Tracks broker connections and enforces Room membership before subscription. */
    @Override
    public synchronized Message<?> beforeHandle(Message<?> message, MessageChannel channel, MessageHandler handler)
    {
@@ -159,6 +162,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       return message;
    }
 
+   /** Confirms Room readiness after the broker registers the subscription. */
    @Override
    public synchronized void afterMessageHandled(Message<?> message, MessageChannel channel,
                                    MessageHandler handler, Exception failure)
@@ -179,6 +183,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Allows one subscription to the session's joined Room. */
    private Message<?> registerRoomSubscription(Message<?> message, StompHeaderAccessor headers,
                                                String sessionId)
    {
@@ -194,6 +199,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       return message;
    }
 
+   /** Switches Room membership and revokes any previous Room subscription. */
    synchronized void join(String sessionId, String roomId, String requestId)
    {
       Session session = sessions.get(sessionId);
@@ -214,6 +220,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       conversations.join(sessionId, roomId);
    }
 
+   /** Removes the session's Room subscription from the broker and local state. */
    private void unsubscribe(String sessionId, Session session)
    {
       if (session.roomSubscription == null)
@@ -228,6 +235,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       session.roomSubscription = null;
    }
 
+   /** Records when the Participant went offline and attempts to persist it immediately. */
    private void persistDisconnect(String participantId)
    {
       names.disconnect(participantId);
@@ -241,11 +249,13 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Notifies the client that its Room subscription is active. */
    private void ready(String sessionId, Session session)
    {
       reply(sessionId, identityNotice("ready", session.roomId, session.joinRequest, session.participant, null));
    }
 
+   /** Verifies Room author proofs and sends current labels to the requesting subscriber. */
    synchronized void refreshLabels(String sessionId, String roomId, List<String> proofs)
    {
       Session session = sessions.get(sessionId);
@@ -263,6 +273,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Validates and broadcasts a Room message, then acknowledges it to the sender. */
    synchronized void publish(String sessionId, String roomId, String requestId, String text)
    {
       if (!validRequest(requestId))
@@ -296,6 +307,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       reply(sessionId, identityNotice("accepted", roomId, requestId, null, null));
    }
 
+   /** Applies a display-name claim and reports its result to the requesting session. */
    synchronized void rename(String sessionId, String requestId, String name)
    {
       Session session = sessions.get(sessionId);
@@ -324,6 +336,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       flushLabelChanges();
    }
 
+   /** Expires offline name reservations and retries pending label updates. */
    @Scheduled(fixedDelay = 5000, scheduler = "conversationCleanupScheduler")
    synchronized void cleanUpNames()
    {
@@ -331,17 +344,20 @@ class ChatSessions implements ExecutorChannelInterceptor
       flushLabelChanges();
    }
 
+   /** Persists pending Session disconnects and runs the final name cleanup. */
    @PreDestroy
    synchronized void shutDown()
    {
       names.cleanUp();
    }
 
+   /** Queues the latest label for a Participant, replacing any earlier pending update. */
    private void rememberLabelChange(SessionNames.Participant participant)
    {
       pendingLabels.put(participant.id(), participant);
    }
 
+   /** Delivers queued label updates and retains failures for the next attempt. */
    private void flushLabelChanges()
    {
       var updates = pendingLabels.values().iterator();
@@ -359,6 +375,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Sends a label update to affected Room viewers and Conversation participants. */
    private void labelChanged(SessionNames.Participant participant)
    {
       if (participant.conversationKey() != null)
@@ -375,6 +392,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Sends a request error to the originating session, if one is known. */
    void error(String sessionId, String roomId, String requestId, String description)
    {
       if (sessionId != null)
@@ -383,11 +401,13 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Sends a control notice using the configured messaging template. */
    private void reply(String sessionId, Object notice)
    {
       reply(messages.getObject(), sessionId, notice);
    }
 
+   /** Builds a control notice with optional Participant identity and rename state. */
    private static Notice identityNotice(String type, String roomId, String requestId,
                                         SessionNames.Participant participant, String message)
    {
@@ -395,6 +415,7 @@ class ChatSessions implements ExecutorChannelInterceptor
          participant == null ? null : participant.id(), participant == null ? null : participant.canChangeName());
    }
 
+   /** Routes a control notice to one WebSocket session's private queue. */
    static void reply(SimpMessagingTemplate messages, String sessionId, Object notice)
    {
       SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
@@ -403,6 +424,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       messages.convertAndSendToUser(sessionId, CONTROL_QUEUE, notice, headers.getMessageHeaders());
    }
 
+   /** Reads the required browser tab UUID from a connection frame. */
    private static UUID tabId(StompHeaderAccessor headers)
    {
       String value = headers.getFirstNativeHeader("tab-id");
@@ -416,6 +438,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
    }
 
+   /** Returns the SHA-256 hash of the optional Conversation credential. */
    private static String conversationKey(StompHeaderAccessor headers)
    {
       String key = headers.getFirstNativeHeader("conversation-key");
@@ -442,17 +465,20 @@ class ChatSessions implements ExecutorChannelInterceptor
       throw new MessageDeliveryException("A valid Conversation credential is required.");
    }
 
+   /** Tests whether a request ID is nonblank and within the length limit. */
    static boolean validRequest(String request)
    {
       return request != null && !request.isBlank() && request.length() <= 64;
    }
 
+   /** Returns trimmed message text, or {@code null} if it is empty or too long. */
    static String validText(String text)
    {
       String trimmed = text == null ? "" : trimMessage(text);
       return trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length()) > TEXT_LIMIT ? null : trimmed;
    }
 
+   /** Removes browser-compatible whitespace from both ends of message text. */
    static String trimMessage(String text)
    {
       int start = 0;
@@ -468,12 +494,14 @@ class ChatSessions implements ExecutorChannelInterceptor
       return text.substring(start, end);
    }
 
+   /** Tests whether a character is trimmed from message boundaries. */
    private static boolean isMessageWhitespace(char character)
    {
       // Match String.trim() in the browser, including nonbreaking space and BOM.
       return Character.isSpaceChar(character) || (character >= 9 && character <= 13) || character == 0xFEFF;
    }
 
+   /** Checks the requested destination and subscription ID before membership checks. */
    private static boolean isSupportedSubscription(StompHeaderAccessor headers)
    {
       String destination = headers.getDestination();
@@ -485,11 +513,13 @@ class ChatSessions implements ExecutorChannelInterceptor
       return isRoomDestination(destination) && id != null && id.startsWith("room-");
    }
 
+   /** Tests whether the destination belongs to the Room topic namespace. */
    private static boolean isRoomDestination(String destination)
    {
       return destination != null && destination.startsWith("/topic/rooms/");
    }
 
+   /** Builds the broadcast topic for a Room. */
    private static String roomDestination(String roomId)
    {
       return "/topic/rooms/" + roomId;
@@ -503,6 +533,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       private String joinRequest;
       private String roomSubscription;
 
+      /** Creates per-socket Room state for the connected Participant. */
       private Session(SessionNames.Participant participant)
       {
          this.participant = participant;
@@ -515,6 +546,7 @@ class ChatSessions implements ExecutorChannelInterceptor
                       String roomLabelProof) {}
    record LabelNotice(String type, String participantId, String label)
    {
+      /** Creates a {@code participant-label} event with the current display name. */
       LabelNotice(String participantId, String label)
       {
          this("participant-label", participantId, label);

@@ -30,6 +30,7 @@ final class ConversationStore implements AutoCloseable
    private final FileChannel lockFile;
    private final FileLock lock;
 
+   /** Opens and initializes a SQLite database, taking an exclusive lock for a file-backed store. */
    ConversationStore(@Value("${chat.conversations.database}") String database) throws IOException, SQLException
    {
       if (":memory:".equals(database))
@@ -80,6 +81,7 @@ final class ConversationStore implements AutoCloseable
       }
    }
 
+   /** Enables SQLite protections and creates the Conversation and checkpoint tables. */
    private void initialize() throws SQLException
    {
       execute("PRAGMA foreign_keys = ON");
@@ -107,6 +109,7 @@ final class ConversationStore implements AutoCloseable
       execute("CREATE TABLE IF NOT EXISTS server_checkpoint (id INTEGER PRIMARY KEY CHECK(id = 1), seen_at INTEGER)");
    }
 
+   /** Restores offline deadlines from the last server checkpoint after a restart. */
    void recover(long now) throws SQLException
    {
       execute("""
@@ -116,6 +119,7 @@ final class ConversationStore implements AutoCloseable
       checkpoint(now);
    }
 
+   /** Records the latest server presence timestamp for restart recovery. */
    void checkpoint(long now) throws SQLException
    {
       execute("""
@@ -124,6 +128,7 @@ final class ConversationStore implements AutoCloseable
          """, now);
    }
 
+   /** Finds the Participant's open Conversation, if one exists. */
    Conversation openFor(String key) throws SQLException
    {
       return first(query("""
@@ -131,11 +136,13 @@ final class ConversationStore implements AutoCloseable
          """, ConversationStore::conversation, key, key));
    }
 
+   /** Finds an open Conversation by ID, or returns {@code null} if absent. */
    Conversation open(String id) throws SQLException
    {
       return first(query("SELECT * FROM conversations WHERE id = ?", ConversationStore::conversation, id));
    }
 
+   /** Persists a new Conversation with a generated ID and two Participants. */
    Conversation create(String firstKey, String firstLabel, String secondKey, String secondLabel) throws SQLException
    {
       String id = UUID.randomUUID().toString();
@@ -145,16 +152,19 @@ final class ConversationStore implements AutoCloseable
       return new Conversation(id, firstKey, firstLabel, secondKey, secondLabel);
    }
 
+   /** Clears the offline deadline for the Participant's open Conversation. */
    void online(String key) throws SQLException
    {
       execute("UPDATE conversations SET offline_since = NULL WHERE first_key = ? OR second_key = ?", key, key);
    }
 
+   /** Records when both Participants became offline without resetting an existing deadline. */
    void offline(String id, long now) throws SQLException
    {
       execute("UPDATE conversations SET offline_since = ? WHERE id = ? AND offline_since IS NULL", now, id);
    }
 
+   /** Stores a message once per sender request and returns the stored line on retries. */
    AppendedLine append(Conversation conversation, String key, String request, String text, long now) throws SQLException
    {
       boolean inserted = execute("""
@@ -167,6 +177,7 @@ final class ConversationStore implements AutoCloseable
       return new AppendedLine(line, inserted);
    }
 
+   /** Returns the stored messages in insertion order. */
    List<ChatLine> transcript(String id) throws SQLException
    {
       return query("""
@@ -174,6 +185,7 @@ final class ConversationStore implements AutoCloseable
          """, ConversationStore::line, id);
    }
 
+   /** Records the end and deletes the Conversation and its transcript. */
    End close(Conversation conversation, String by, long endedAt) throws SQLException
    {
       boolean automatic = by == null;
@@ -187,6 +199,7 @@ final class ConversationStore implements AutoCloseable
       return end;
    }
 
+   /** Ends Conversations past their offline deadline and removes expired end notices. */
    void sweep(long now) throws SQLException
    {
       long cutoff = now - OFFLINE_LIMIT;
@@ -200,11 +213,13 @@ final class ConversationStore implements AutoCloseable
       execute("DELETE FROM conversation_ends WHERE expires_at <= ?", now);
    }
 
+   /** Finds the retained end record for a Conversation, if one exists. */
    End ended(String id) throws SQLException
    {
       return first(query("SELECT * FROM conversation_ends WHERE id = ?", ConversationStore::end, id));
    }
 
+   /** Returns end records still owed to the Participant, earliest expiry first. */
    List<End> notices(String key) throws SQLException
    {
       return query("""
@@ -214,6 +229,7 @@ final class ConversationStore implements AutoCloseable
          """, ConversationStore::end, key, key);
    }
 
+   /** Clears the Participant's acknowledgement and deletes the record once neither is owed one. */
    void acknowledge(End end, String key) throws SQLException
    {
       execute("""
@@ -225,6 +241,7 @@ final class ConversationStore implements AutoCloseable
          """, end.id());
    }
 
+   /** Runs work on the shared SQLite connection and rolls back on failure. */
    synchronized <T> T transaction(Work<T> work)
    {
       try
@@ -266,6 +283,7 @@ final class ConversationStore implements AutoCloseable
       }
    }
 
+   /** Executes parameterized SQL and returns the update count. */
    int execute(String sql, Object... parameters) throws SQLException
    {
       try (var statement = connection.prepareStatement(sql))
@@ -279,6 +297,7 @@ final class ConversationStore implements AutoCloseable
       }
    }
 
+   /** Executes a parameterized query and maps each result row. */
    <T> List<T> query(String sql, RowReader<T> read, Object... parameters) throws SQLException
    {
       try (var statement = connection.prepareStatement(sql))
@@ -299,17 +318,20 @@ final class ConversationStore implements AutoCloseable
       }
    }
 
+   /** Returns the first result, or {@code null} for an empty list. */
    private static <T> T first(List<T> rows)
    {
       return rows.isEmpty() ? null : rows.getFirst();
    }
 
+   /** Maps a database row to an open Conversation. */
    private static Conversation conversation(ResultSet row) throws SQLException
    {
       return new Conversation(row.getString("id"), row.getString("first_key"), row.getString("first_label"),
          row.getString("second_key"), row.getString("second_label"));
    }
 
+   /** Maps a database row to a Conversation end notice record. */
    private static End end(ResultSet row) throws SQLException
    {
       return new End(row.getString("id"), row.getString("first_key"), row.getString("second_key"),
@@ -317,12 +339,14 @@ final class ConversationStore implements AutoCloseable
          row.getLong("expires_at"));
    }
 
+   /** Maps a stored message to a transcript line with an ISO timestamp. */
    private static ChatLine line(ResultSet row) throws SQLException
    {
       return new ChatLine(row.getLong("id"), row.getString("sender_key"), row.getString("sender"), row.getString("body"),
          Instant.ofEpochMilli(row.getLong("sent_at")).toString());
    }
 
+   /** Closes the database connection and releases the file lock. */
    @Override
    @PreDestroy
    public void close() throws SQLException, IOException
@@ -337,6 +361,7 @@ final class ConversationStore implements AutoCloseable
       }
    }
 
+   /** Releases the file lock and closes its channel if present. */
    private void closeLock() throws IOException
    {
       if (lock != null)
@@ -354,26 +379,31 @@ final class ConversationStore implements AutoCloseable
 
    interface Work<T>
    {
+      /** Performs work on the active transaction and returns its result. */
       T run() throws SQLException;
    }
 
    interface RowReader<T>
    {
+      /** Converts the current JDBC result row to a value. */
       T read(ResultSet row) throws SQLException;
    }
 
    record Conversation(String id, String firstKey, String firstLabel, String secondKey, String secondLabel)
    {
+      /** Tests whether the key belongs to either Participant. */
       boolean includes(String key)
       {
          return firstKey.equals(key) || secondKey.equals(key);
       }
 
+      /** Returns the peer's key given a member's key. */
       String other(String key)
       {
          return firstKey.equals(key) ? secondKey : firstKey;
       }
 
+      /** Returns the persisted fallback label for a member. */
       String label(String key)
       {
          return firstKey.equals(key) ? firstLabel : secondLabel;
@@ -383,11 +413,13 @@ final class ConversationStore implements AutoCloseable
    record End(String id, String firstKey, String secondKey, boolean firstOwesAck, boolean secondOwesAck,
               boolean automatic, long expiresAt)
    {
+      /** Tests whether the key belongs to a Participant in the ended Conversation. */
       boolean includes(String key)
       {
          return firstKey.equals(key) || secondKey.equals(key);
       }
 
+      /** Tests whether the Participant still owes an acknowledgement. */
       boolean owesAck(String key)
       {
          return (firstKey.equals(key) && firstOwesAck) || (secondKey.equals(key) && secondOwesAck);

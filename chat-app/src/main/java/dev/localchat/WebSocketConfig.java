@@ -18,6 +18,7 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer
    private final ChatSessions sessions;
    private final ObjectProvider<ThreadPoolTaskScheduler> heartbeatScheduler;
 
+   /** Wires the chat session interceptor and heartbeat scheduler into WebSocket configuration. */
    WebSocketConfig(ChatSessions sessions,
                    @Qualifier("chatHeartbeatScheduler") ObjectProvider<ThreadPoolTaskScheduler> heartbeatScheduler)
    {
@@ -25,6 +26,7 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer
       this.heartbeatScheduler = heartbeatScheduler;
    }
 
+   /** Provides the scheduler that drives STOMP heartbeats. */
    @Bean
    static ThreadPoolTaskScheduler chatHeartbeatScheduler()
    {
@@ -33,12 +35,14 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer
       return scheduler;
    }
 
+   /** Registers the browser's STOMP WebSocket endpoint at {@code /ws}. */
    @Override
    public void registerStompEndpoints(StompEndpointRegistry registry)
    {
       registry.addEndpoint("/ws");
    }
 
+   /** Configures application routing, broker destinations, heartbeats, and publish order. */
    @Override
    public void configureMessageBroker(MessageBrokerRegistry registry)
    {
@@ -49,6 +53,7 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer
       registry.setPreservePublishOrder(true);
    }
 
+   /** Installs session checks and serializes inbound chat frames on one worker. */
    @Override
    public void configureClientInboundChannel(ChannelRegistration registration)
    {

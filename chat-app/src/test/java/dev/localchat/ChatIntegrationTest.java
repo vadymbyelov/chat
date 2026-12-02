@@ -55,6 +55,7 @@ class ChatIntegrationTest
    @Autowired
    ConversationStore store;
 
+   /** Checks the ordered Room API, browser assets, and WebSocket route. */
    @Test
    void servesOrderedRoomsAndBrowserAssets() throws Exception
    {
@@ -77,6 +78,7 @@ class ChatIntegrationTest
          .andExpect(status().isBadRequest());
    }
 
+   /** Checks that Room sends reach each eligible subscriber once and switches revoke old subscriptions. */
    @Test
    void broadcastsOnceAndRevokesStaleSubscriptionsOnSwitch() throws Exception
    {
@@ -128,6 +130,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks message length after trimming and verifies that only the sender sees validation errors. */
    @Test
    void validatesTheTrimmedTextAndKeepsErrorsPrivate() throws Exception
    {
@@ -160,6 +163,10 @@ class ChatIntegrationTest
       }
    }
 
+   /**
+    * Checks that an original tab keeps its identity and receives only new Room messages after
+    * reconnecting.
+    */
    @Test
    void reconnectKeepsIdentityAndResumesWithoutReplay() throws Exception
    {
@@ -195,6 +202,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks name validation, case-insensitive claims, and the rename lock across reconnects. */
    @Test
    void displayNameClaimsFollowParticipantsAcrossReconnects() throws Exception
    {
@@ -249,6 +257,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks that reconnect can refresh existing Room labels using valid Room-scoped proofs. */
    @Test
    void refreshesTheLabelsOfRetainedRoomMessagesAfterReconnect() throws Exception
    {
@@ -288,6 +297,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks private delivery, transcript replay, and end notices across Room switches and reconnects. */
    @Test
    void conversationStaysPrivateAcrossRoomSwitchAndDeliversOfflineEndNotice() throws Exception
    {
@@ -369,6 +379,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks that Room switches cancel Invitations and replacement sockets revoke old access. */
    @Test
    void cancelsPendingInvitationsAndRevokesAReplacedSocket() throws Exception
    {
@@ -409,6 +420,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks that renames update Invitations and private transcripts even when peers join different Rooms. */
    @Test
    void displayNamesFollowInvitationsAndConversationMessagesAcrossRooms() throws Exception
    {
@@ -456,6 +468,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Checks that an expired name reverts to the Guest label while the private Conversation stays open. */
    @Test
    void anExpiredNameFallsBackWithoutClosingTheConversation() throws Exception
    {
@@ -507,6 +520,7 @@ class ChatIntegrationTest
       }
    }
 
+   /** Creates and accepts an Invitation, optionally checking that an outsider cannot accept it. */
    private String startConversation(Client alice, Client bob, Client outsider) throws Exception
    {
       alice.command("invite", alice.rosterTarget(bob.label), Map.of());
@@ -523,6 +537,7 @@ class ChatIntegrationTest
       return id;
    }
 
+   /** Opens a test client with a fresh browser tab ID. */
    private Client open() throws Exception
    {
       return new Client(UUID.randomUUID());
@@ -536,11 +551,16 @@ class ChatIntegrationTest
       private int nextSubscription;
       private String label;
 
+      /** Connects a Room-only test client with the given tab ID. */
       Client(UUID tab) throws Exception
       {
          this(tab, null);
       }
 
+      /**
+       * Connects a test WebSocket, optionally authenticates Conversation access, and subscribes to
+       * control notices.
+       */
       Client(UUID tab, UUID conversationKey) throws Exception
       {
          webSockets.afterConnectionEstablished(socket);
@@ -555,11 +575,13 @@ class ChatIntegrationTest
          frame("SUBSCRIBE", Map.of("id", "chat-control", "destination", "/user/queue/chat"), "");
       }
 
+      /** Sends a STOMP CONNECT frame using the client's original headers. */
       void repeatConnect()
       {
          frame("CONNECT", connectHeaders, "");
       }
 
+      /** Sends a Conversation action with its optional ID and extra JSON fields. */
       void command(String action, String id, Map<String, String> fields)
       {
          Map<String, String> body = new HashMap<>(fields);
@@ -571,6 +593,7 @@ class ChatIntegrationTest
             "content-type", "application/json"), JSON.writeValueAsString(body));
       }
 
+      /** Waits for the named roster entry and returns its public Participant ID. */
       String rosterTarget(String guest) throws Exception
       {
          JsonNode roster = matchingEvent(event -> "conversation-roster".equals(event.path("type").asString())
@@ -578,6 +601,7 @@ class ChatIntegrationTest
          return findGuest(roster, guest).path("id").asString();
       }
 
+      /** Finds a roster entry by label, or returns {@code null} if absent. */
       private JsonNode findGuest(JsonNode data, String guest)
       {
          for (JsonNode entry : data)
@@ -590,12 +614,17 @@ class ChatIntegrationTest
          return null;
       }
 
+      /** Returns the next Conversation event of the given type and optional ID. */
       JsonNode event(String type, String id) throws Exception
       {
          return matchingEvent(event -> type.equals(event.path("type").asString())
             && (id == null || id.equals(event.path("id").asString())));
       }
 
+      /**
+       * Finds a matching Conversation event and buffers unmatched Conversation events for later
+       * assertions.
+       */
       private JsonNode matchingEvent(Predicate<JsonNode> matches) throws Exception
       {
          for (var queued = conversationInbox.iterator(); queued.hasNext(); )
@@ -623,6 +652,7 @@ class ChatIntegrationTest
          }
       }
 
+      /** Joins and subscribes to a Room, then waits for readiness and returns the join notice. */
       JsonNode join(String roomId) throws Exception
       {
          String requestId = UUID.randomUUID().toString();
@@ -636,18 +666,21 @@ class ChatIntegrationTest
          return joined;
       }
 
+      /** Submits a display-name claim with a request ID. */
       void changeName(String requestId, String name)
       {
          frame("SEND", Map.of("destination", "/app/session/name", "content-type", "application/json"),
             JSON.writeValueAsString(Map.of("requestId", requestId, "name", name)));
       }
 
+      /** Requests current Room labels for the supplied proofs. */
       void refreshRoomLabels(String roomId, List<String> proofs)
       {
          frame("SEND", Map.of("destination", "/app/rooms/" + roomId + "/labels", "content-type", "application/json"),
             JSON.writeValueAsString(Map.of("proofs", proofs)));
       }
 
+      /** Waits for the specified control event, optionally matching its request ID. */
       JsonNode sessionEvent(String type, String requestId) throws Exception
       {
          while (true)
@@ -665,37 +698,44 @@ class ChatIntegrationTest
          }
       }
 
+      /** Subscribes to the Room's broadcast topic with a new subscription ID. */
       void subscribe(String roomId)
       {
          frame("SUBSCRIBE", Map.of("id", "room-" + ++nextSubscription, "destination", "/topic/rooms/" + roomId), "");
       }
 
+      /** Sends a Room message with text and a request ID encoded as JSON. */
       void send(String roomId, String requestId, String text)
       {
          sendPayload(roomId, JSON.writeValueAsString(Map.of("requestId", requestId, "text", text)));
       }
 
+      /** Sends an arbitrary payload to the Room message endpoint. */
       void sendPayload(String roomId, String payload)
       {
          frame("SEND", Map.of("destination", "/app/rooms/" + roomId + "/messages",
             "content-type", "application/json"), payload);
       }
 
+      /** Cancels the most recently requested Room subscription. */
       void unsubscribe()
       {
          frame("UNSUBSCRIBE", Map.of("id", "room-" + nextSubscription), "");
       }
 
+      /** Sends a bare STOMP heartbeat over the test socket. */
       void heartbeat() throws Exception
       {
          webSockets.handleMessage(socket, new TextMessage("\n"));
       }
 
+      /** Reads the next message from the Room topic. */
       JsonNode roomMessage(String roomId) throws Exception
       {
          return message("/topic/rooms/" + roomId);
       }
 
+      /** Reads a control notice and checks its type and request ID. */
       JsonNode notice(String type, String requestId) throws Exception
       {
          JsonNode notice = message("/user/queue/chat");
@@ -714,6 +754,7 @@ class ChatIntegrationTest
          return notice;
       }
 
+      /** Checks the next frame's destination and parses its JSON body. */
       private JsonNode message(String destination) throws Exception
       {
          String frame = nextFrame();
@@ -721,6 +762,7 @@ class ChatIntegrationTest
          return JSON.readTree(frame.substring(frame.indexOf("\n\n") + 2, frame.length() - 1));
       }
 
+      /** Waits up to five seconds for an outbound STOMP frame. */
       private String nextFrame() throws InterruptedException
       {
          String frame = socket.received.poll(5, TimeUnit.SECONDS);
@@ -728,11 +770,13 @@ class ChatIntegrationTest
          return frame;
       }
 
+      /** Checks that the server sends no frame during a short wait. */
       void expectSilence() throws InterruptedException
       {
          assertThat(socket.received.poll(250, TimeUnit.MILLISECONDS)).isNull();
       }
 
+      /** Encodes a client STOMP frame and passes it to the WebSocket handler. */
       private void frame(String command, Map<String, String> headers, String body)
       {
          StringBuilder wire = new StringBuilder(command).append('\n');
@@ -748,6 +792,7 @@ class ChatIntegrationTest
          }
       }
 
+      /** Closes the test socket and notifies the WebSocket handler. */
       @Override
       public void close() throws Exception
       {
@@ -765,84 +810,98 @@ class ChatIntegrationTest
       private int textLimit = 64 * 1024;
       private int binaryLimit = 64 * 1024;
 
+      /** Returns this test connection's unique ID. */
       @Override
       public String getId()
       {
          return id;
       }
 
+      /** Returns the synthetic WebSocket endpoint URI. */
       @Override
       public URI getUri()
       {
          return URI.create("ws://localhost/ws");
       }
 
+      /** Returns the empty handshake headers for this in-memory socket. */
       @Override
       public HttpHeaders getHandshakeHeaders()
       {
          return HttpHeaders.EMPTY;
       }
 
+      /** Returns the mutable attributes shared with Spring for this session. */
       @Override
       public Map<String, Object> getAttributes()
       {
          return attributes;
       }
 
+      /** Returns {@code null} because the test socket has no handshake principal. */
       @Override
       public Principal getPrincipal()
       {
          return null;
       }
 
+      /** Returns {@code null} because the test socket has no local network address. */
       @Override
       public InetSocketAddress getLocalAddress()
       {
          return null;
       }
 
+      /** Returns {@code null} because the test socket has no remote network address. */
       @Override
       public InetSocketAddress getRemoteAddress()
       {
          return null;
       }
 
+      /** Reports STOMP 1.2 as the negotiated WebSocket subprotocol. */
       @Override
       public String getAcceptedProtocol()
       {
          return "v12.stomp";
       }
 
+      /** Records the configured limit for text messages. */
       @Override
       public void setTextMessageSizeLimit(int limit)
       {
          textLimit = limit;
       }
 
+      /** Returns the configured text message size limit. */
       @Override
       public int getTextMessageSizeLimit()
       {
          return textLimit;
       }
 
+      /** Records the configured limit for binary messages. */
       @Override
       public void setBinaryMessageSizeLimit(int limit)
       {
          binaryLimit = limit;
       }
 
+      /** Returns the configured binary message size limit. */
       @Override
       public int getBinaryMessageSizeLimit()
       {
          return binaryLimit;
       }
 
+      /** Returns an empty list because the test socket negotiates no extensions. */
       @Override
       public List<WebSocketExtension> getExtensions()
       {
          return List.of();
       }
 
+      /** Queues nonblank outbound text frames for test assertions. */
       @Override
       public void sendMessage(WebSocketMessage<?> frame)
       {
@@ -852,18 +911,21 @@ class ChatIntegrationTest
          }
       }
 
+      /** Reports whether the test socket remains open. */
       @Override
       public boolean isOpen()
       {
          return open;
       }
 
+      /** Marks the in-memory socket as closed. */
       @Override
       public void close()
       {
          open = false;
       }
 
+      /** Closes the in-memory socket without recording the supplied status. */
       @Override
       public void close(CloseStatus status)
       {

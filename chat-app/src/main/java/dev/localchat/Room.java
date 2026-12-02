@@ -9,6 +9,7 @@ record Room(String id, String name)
       new Room("java", "Java")
    );
 
+   /** Tests whether the ID identifies one of the configured Rooms. */
    static boolean exists(String id)
    {
       return ROOMS.stream().anyMatch(room -> room.id().equals(id));

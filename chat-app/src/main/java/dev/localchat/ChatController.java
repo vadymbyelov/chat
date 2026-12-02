@@ -22,12 +22,14 @@ class ChatController
    private final ChatSessions chat;
    private final Conversations conversations;
 
+   /** Wires the HTTP and STOMP endpoints to the chat services. */
    ChatController(ChatSessions chat, Conversations conversations)
    {
       this.chat = chat;
       this.conversations = conversations;
    }
 
+   /** Returns the Rooms in their configured order. */
    @GetMapping("/api/rooms")
    @ResponseBody
    List<Room> rooms()
@@ -35,24 +37,28 @@ class ChatController
       return Room.ROOMS;
    }
 
+   /** Requests Room membership for the sending WebSocket session. */
    @MessageMapping("/rooms/{roomId}/join")
    void join(@DestinationVariable String roomId, SimpMessageHeaderAccessor headers)
    {
       chat.join(headers.getSessionId(), roomId, headers.getFirstNativeHeader("request-id"));
    }
 
+   /** Requests current labels for Room authors identified by signed proofs. */
    @MessageMapping("/rooms/{roomId}/labels")
    void labels(@DestinationVariable String roomId, @Payload JsonNode request, SimpMessageHeaderAccessor headers)
    {
       chat.refreshLabels(headers.getSessionId(), roomId, labelProofs(request));
    }
 
+   /** Submits a display-name claim for the sending session. */
    @MessageMapping("/session/name")
    void rename(@Payload JsonNode request, SimpMessageHeaderAccessor headers)
    {
       chat.rename(headers.getSessionId(), field(request, "requestId"), field(request, "name"));
    }
 
+   /** Submits a Room message for validation and delivery. */
    @MessageMapping("/rooms/{roomId}/messages")
    void publish(@DestinationVariable String roomId, @Payload JsonNode request,
                 SimpMessageHeaderAccessor headers)
@@ -60,6 +66,7 @@ class ChatController
       chat.publish(headers.getSessionId(), roomId, field(request, "requestId"), field(request, "text"));
    }
 
+   /** Dispatches a private Conversation command with its validated identifier. */
    @MessageMapping("/conversations/{action}")
    void conversation(@DestinationVariable String action, @Payload JsonNode request,
                      SimpMessageHeaderAccessor headers)
@@ -69,12 +76,14 @@ class ChatController
          field(request, "requestId"), field(request, "text"));
    }
 
+   /** Reads a JSON string field, or returns {@code null} for any other value. */
    private static String field(JsonNode request, String name)
    {
       JsonNode field = request.path(name);
       return field.isString() ? field.asString() : null;
    }
 
+   /** Extracts a bounded batch of correctly sized Room label proofs. */
    private static List<String> labelProofs(JsonNode request)
    {
       var proofs = request.path("proofs");
@@ -94,6 +103,7 @@ class ChatController
       return values;
    }
 
+   /** Reports an unreadable or invalid STOMP payload to its sender. */
    @MessageExceptionHandler({MessageConversionException.class, MethodArgumentNotValidException.class})
    void invalidPayload(Message<?> message)
    {

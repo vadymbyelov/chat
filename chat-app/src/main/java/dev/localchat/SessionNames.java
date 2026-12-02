@@ -31,12 +31,14 @@ final class SessionNames
    private final Clock clock;
    private final Map<String, Long> pendingDisconnects = new LinkedHashMap<>();
 
+   /** Creates the Session name service using the system UTC clock. */
    @Autowired
    SessionNames(ConversationStore store)
    {
       this(store, Clock.systemUTC());
    }
 
+   /** Initializes name storage and restores reservation deadlines using the supplied clock. */
    SessionNames(ConversationStore store, Clock clock)
    {
       this.store = store;
@@ -72,6 +74,7 @@ final class SessionNames
       });
    }
 
+   /** Preserves legacy Guest labels where possible and allocates unique replacements for collisions. */
    private void migrateConversationGuests(long now) throws SQLException
    {
       List<LegacyGuest> guests = store.query("""
@@ -97,6 +100,7 @@ final class SessionNames
       }
    }
 
+   /** Extracts a positive Guest number from a legacy label, or returns zero. */
    private static long guestNumber(String label)
    {
       if (!label.startsWith("Guest "))
@@ -113,16 +117,19 @@ final class SessionNames
       }
    }
 
+   /** Derives a stable public Participant ID from the internal key. */
    static String participantId(String key)
    {
       return UUID.nameUUIDFromBytes(("local-chat-participant:" + key).getBytes(StandardCharsets.UTF_8)).toString();
    }
 
+   /** Resumes or creates a name Session without a Conversation registration step. */
    Connected connect(String id, String key)
    {
       return connect(id, key, () -> null);
    }
 
+   /** Registers the online Session and any Conversation presence in one transaction. */
    synchronized Connected connect(String id, String key, ConversationStore.Work<Void> registerConversation)
    {
       long now = clock.millis();
@@ -141,11 +148,13 @@ final class SessionNames
       return connected;
    }
 
+   /** Queues the Participant's original disconnect time for persistence. */
    synchronized void disconnect(String id)
    {
       pendingDisconnects.putIfAbsent(id, clock.millis());
    }
 
+   /** Validates and reserves an available display name for an eligible online Session. */
    synchronized Rename rename(String id, String value)
    {
       long now = clock.millis();
@@ -198,6 +207,7 @@ final class SessionNames
       return result;
    }
 
+   /** Persists pending disconnects and releases expired reservations. */
    synchronized List<Participant> cleanUp()
    {
       long now = clock.millis();
@@ -211,6 +221,7 @@ final class SessionNames
       return expired;
    }
 
+   /** Returns the requested Participants with labels resolved at the current time. */
    List<Participant> labels(List<String> ids)
    {
       if (ids.isEmpty())
@@ -225,6 +236,7 @@ final class SessionNames
          SessionNames::participant, parameters.toArray()));
    }
 
+   /** Writes the queued offline timestamps without extending existing deadlines. */
    private void recordDisconnects() throws SQLException
    {
       for (var disconnect : pendingDisconnects.entrySet())
@@ -234,6 +246,7 @@ final class SessionNames
       }
    }
 
+   /** Clears expired chosen names and returns the affected fallback identities. */
    private List<Participant> expire(long now) throws SQLException
    {
       return store.query("""
@@ -243,6 +256,7 @@ final class SessionNames
          """, SessionNames::participant, now - OFFLINE_LIMIT);
    }
 
+   /** Records the latest Session presence timestamp for restart recovery. */
    private void checkpoint(long now) throws SQLException
    {
       store.execute("""
@@ -251,6 +265,7 @@ final class SessionNames
          """, now);
    }
 
+   /** Reads the stored Participant state without applying an expiry cutoff. */
    static Participant find(ConversationStore store, String id) throws SQLException
    {
       List<Participant> rows = store.query("SELECT * FROM session_names WHERE participant_id = ?",
@@ -258,6 +273,7 @@ final class SessionNames
       return rows.isEmpty() ? null : rows.getFirst();
    }
 
+   /** Reads the Participant state with any expired name replaced by its Guest fallback. */
    static Participant visibleParticipant(ConversationStore store, String id, long now) throws SQLException
    {
       List<Participant> rows = store.query(VISIBLE_LABELS + " participant_id = ?",
@@ -265,6 +281,7 @@ final class SessionNames
       return rows.isEmpty() ? null : rows.getFirst();
    }
 
+   /** Maps a Session database row to a Participant and its assigned Guest label. */
    private static Participant participant(ResultSet row) throws SQLException
    {
       return new Participant(row.getString("participant_id"), row.getString("conversation_key"),
@@ -272,6 +289,7 @@ final class SessionNames
          row.getString("chosen_label"));
    }
 
+   /** Normalizes and folds a display name for case-insensitive comparison. */
    private static String canonicalName(String name)
    {
       StringBuilder folded = new StringBuilder();
@@ -284,6 +302,7 @@ final class SessionNames
       return Normalizer.normalize(folded, Normalizer.Form.NFC);
    }
 
+   /** Tests for control or invisible formatting characters disallowed in names. */
    private static boolean disallowedCharacter(int character)
    {
       return Character.isISOControl(character) || Character.getType(character) == Character.SURROGATE
@@ -292,6 +311,7 @@ final class SessionNames
          || (character >= 0x202A && character <= 0x202E) || (character >= 0x2066 && character <= 0x206F);
    }
 
+   /** Tests whether a character can supply visible content to a display name. */
    private static boolean visibleCharacter(int character)
    {
       return !Character.isSpaceChar(character) && character != 0x115F && character != 0x1160
@@ -305,11 +325,13 @@ final class SessionNames
 
    record Participant(String id, String conversationKey, String assignedLabel, String chosenLabel)
    {
+      /** Returns the chosen name or the assigned Guest label. */
       String label()
       {
          return chosenLabel == null ? assignedLabel : chosenLabel;
       }
 
+      /** Tests whether the Session still has a display-name change available. */
       boolean canChangeName()
       {
          return chosenLabel == null;

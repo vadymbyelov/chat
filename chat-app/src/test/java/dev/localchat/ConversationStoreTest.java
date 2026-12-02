@@ -20,6 +20,7 @@ class ConversationStoreTest
    @TempDir
    Path directory;
 
+   /** Checks that a Java error rolls back SQLite changes made by the transaction. */
    @Test
    void rollsBackWhenWorkThrowsAnError() throws Exception
    {
@@ -33,6 +34,7 @@ class ConversationStoreTest
       }
    }
 
+   /** Checks that reopening SQLite preserves Room label proofs and keeps them Room-specific. */
    @Test
    void roomLabelProofsSurviveRestartAndStayBoundToTheOriginalRoom() throws Exception
    {
@@ -51,6 +53,7 @@ class ConversationStoreTest
       }
    }
 
+   /** Checks that a failed close is atomic and a successful close removes only the target transcript. */
    @Test
    void rollsBackAFailedCloseThenDeletesOnlyTheTargetTranscript() throws Exception
    {
@@ -90,6 +93,7 @@ class ConversationStoreTest
       }
    }
 
+   /** Checks that restart recovery preserves Conversation and end-notice deadlines. */
    @Test
    void resumesPersistedStateAndAppliesTheOriginalDeadlinesAfterRestart() throws Exception
    {
@@ -157,6 +161,7 @@ class ConversationStoreTest
       }
    }
 
+   /** Executes test setup SQL through a separate SQLite connection. */
    private static void execute(Path database, String sql) throws SQLException
    {
       try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
