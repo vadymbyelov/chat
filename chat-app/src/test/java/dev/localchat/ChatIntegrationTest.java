@@ -68,14 +68,196 @@ class ChatIntegrationTest
       String html = mvc.perform(get("/index.html")).andExpect(status().isOk())
          .andReturn().getResponse().getContentAsString();
       mvc.perform(get("/")).andExpect(status().isOk());
-      mvc.perform(get("/chat.js")).andExpect(status().isOk());
-      mvc.perform(get("/conversation.js")).andExpect(status().isOk());
       mvc.perform(get("/chat.css")).andExpect(status().isOk());
-      var script = Pattern.compile("src=\"(/webjars/stomp__stompjs/[^\"]+)\"").matcher(html);
-      assertThat(script.find()).as("STOMP script URL in index.html").isTrue();
-      mvc.perform(get(script.group(1))).andExpect(status().isOk());
+      var scripts = Pattern.compile("<script\\b[^>]*\\bsrc=\"([^\"]+)\"").matcher(html).results()
+         .map(match -> match.group(1)).toList();
+      assertThat(scripts).anyMatch(path -> path.startsWith("/webjars/stomp__stompjs/"));
+      assertThat(scripts.stream().map(script -> URI.create(script).getPath()).toList())
+         .contains("/ui.js", "/shell-text.js", "/errors-text.js", "/conversation-text.js",
+         "/fool-text.js", "/conversation.js", "/fool.js", "/chat.js");
+      // These files share the LAN UUID helper and must bypass older, incompatible cached copies together.
+      assertThat(scripts).contains("/ui.js?v=lan-uuid-1", "/conversation.js?v=lan-uuid-1",
+         "/fool.js?v=lan-uuid-1", "/chat.js?v=lan-uuid-1");
+      for (String script : scripts)
+      {
+         mvc.perform(get(script)).andExpect(status().isOk());
+      }
       mvc.perform(get("/ws")).andExpect(handler().handlerType(WebSocketHttpRequestHandler.class))
          .andExpect(status().isBadRequest());
+   }
+
+   @Test
+   void wordingCanChangeBeforeAndAfterNamingAndSurvivesReconnect() throws Exception
+   {
+      UUID tab = UUID.randomUUID();
+      try (Client alice = new Client(tab))
+      {
+         assertThat(alice.join("general").path("russianWording").asString()).isEqualTo("neutral");
+         alice.sessionRequest("wording", Map.of("requestId", "before-name", "russianWording", "feminine"));
+         JsonNode before = alice.sessionEvent("session-wording-changed", "before-name");
+         assertThat(before.path("russianWording").asString()).isEqualTo("feminine");
+         assertThat(before.path("canChangeName").asBoolean()).isTrue();
+         alice.changeName("choose", "Wording " + UUID.randomUUID().toString().substring(0, 6));
+         assertThat(alice.sessionEvent("session-name-changed", "choose").path("russianWording").asString()).isEqualTo("feminine");
+         alice.sessionRequest("wording", Map.of("requestId", "after-name", "russianWording", "masculine"));
+         JsonNode after = alice.sessionEvent("session-wording-changed", "after-name");
+         assertThat(after.path("russianWording").asString()).isEqualTo("masculine");
+         assertThat(after.path("canChangeName").asBoolean()).isFalse();
+      }
+      try (Client alice = new Client(tab))
+      {
+         JsonNode restored = alice.join("general");
+         assertThat(restored.path("russianWording").asString()).isEqualTo("masculine");
+         assertThat(restored.path("canChangeName").asBoolean()).isFalse();
+      }
+      try (Client fresh = open())
+      {
+         assertThat(fresh.join("general").path("russianWording").asString()).isEqualTo("neutral");
+      }
+   }
+
+   @Test
+   void malformedCombinedNameAndWordingUpdatesAreAtomic() throws Exception
+   {
+      try (Client alice = open())
+      {
+         alice.join("general");
+         alice.sessionRequest("name", Map.of("requestId", "invalid-wording", "name", "Never saved", "russianWording", "other"));
+         JsonNode invalid = alice.sessionEvent("session-name-error", "invalid-wording");
+         assertThat(invalid.path("canChangeName").asBoolean()).isTrue();
+         assertThat(invalid.path("russianWording").asString()).isEqualTo("neutral");
+         alice.sessionRequest("name", Map.of("requestId", "invalid-type", "name", "Never saved", "russianWording", 7));
+         assertThat(alice.sessionEvent("session-name-error", "invalid-type").path("canChangeName").asBoolean()).isTrue();
+         alice.sessionRequest("name", Map.of("requestId", "reserved-name", "name", "Guest reserved", "russianWording", "feminine"));
+         assertThat(alice.sessionEvent("session-name-error", "reserved-name").path("russianWording").asString()).isEqualTo("neutral");
+         alice.sessionRequest("wording", Map.of("requestId", "missing-wording"));
+         assertThat(alice.sessionEvent("session-wording-error", "missing-wording").path("russianWording").asString()).isEqualTo("neutral");
+         alice.sessionRequest("name", Map.of("requestId", "combined", "name", "Combined " + UUID.randomUUID().toString().substring(0, 6), "russianWording", "feminine"));
+         assertThat(alice.sessionEvent("session-name-changed", "combined").path("russianWording").asString()).isEqualTo("feminine");
+      }
+   }
+
+   @Test
+   void wordingPropagatesAcrossRoomsAndRestoredAuthorsWithoutChangingTypedText() throws Exception
+   {
+      try (Client alice = new Client(UUID.randomUUID(), UUID.randomUUID());
+           Client bob = new Client(UUID.randomUUID(), UUID.randomUUID()))
+      {
+         String aliceId = alice.join("general").path("participantId").asString();
+         bob.join("general");
+         alice.sessionRequest("wording", Map.of("requestId", "initial", "russianWording", "feminine"));
+         alice.sessionEvent("session-wording-changed", "initial");
+         alice.command("invite", alice.rosterTarget(bob.label), Map.of());
+         JsonNode invite = bob.event("conversation-invitation", null);
+         assertThat(invite.path("data").path("russianWording").asString()).isEqualTo("feminine");
+         String invitationId = invite.path("id").asString();
+         alice.event("conversation-invited", invitationId);
+         bob.command("accept", invitationId, Map.of());
+         JsonNode opened = bob.event("conversation-open", null);
+         String id = opened.path("id").asString();
+         assertThat(opened.path("russianWording").asString()).isEqualTo("feminine");
+         alice.event("conversation-open", id);
+         alice.command("send", id, Map.of("requestId", "typed", "text", "Я победил!"));
+         alice.event("conversation-message", id);
+         alice.event("conversation-sent", id);
+         assertThat(bob.event("conversation-message", id).path("data").path("russianWording").asString()).isEqualTo("feminine");
+         alice.join("java");
+         alice.sessionRequest("wording", Map.of("requestId", "updated", "russianWording", "masculine"));
+         alice.sessionEvent("session-wording-changed", "updated");
+         JsonNode changed = bob.sessionEvent("participant-label", null);
+         assertThat(changed.path("participantId").asString()).isEqualTo(aliceId);
+         assertThat(changed.path("russianWording").asString()).isEqualTo("masculine");
+         bob.command("sync", id, Map.of());
+         assertThat(bob.event("conversation-open", id).path("russianWording").asString()).isEqualTo("masculine");
+         JsonNode replay = bob.event("conversation-message", id).path("data");
+         assertThat(replay.path("russianWording").asString()).isEqualTo("masculine");
+         assertThat(replay.path("text").asString()).isEqualTo("Я победил!");
+      }
+   }
+
+   @Test
+   void wordingUpdatesLeaveActiveAndFinishedGameStateIntact() throws Exception
+   {
+      try (Client alice = new Client(UUID.randomUUID(), UUID.randomUUID());
+           Client bob = new Client(UUID.randomUUID(), UUID.randomUUID()))
+      {
+         String aliceId = alice.join("general").path("participantId").asString();
+         String bobId = bob.join("general").path("participantId").asString();
+         alice.subscribeFool();
+         bob.subscribeFool();
+         String id = startConversation(alice, bob, null);
+         JsonNode idle = alice.foolView(id);
+         bob.foolView(id);
+         alice.fool("offer", id, idle, "offer", null);
+         alice.foolView(id);
+         bob.fool("accept", id, bob.foolView(id), "accept", null);
+         JsonNode aliceDeal = alice.foolView(id);
+         JsonNode bobDeal = bob.foolView(id);
+
+         alice.sessionRequest("wording", Map.of("requestId", "during-game", "russianWording", "feminine"));
+         JsonNode saved = alice.sessionEvent("session-wording-changed", "during-game");
+         assertThat(saved.path("canChangeName").asBoolean()).isTrue();
+         JsonNode changed = bob.sessionEvent("participant-label", null);
+         assertThat(changed.path("participantId").asString()).isEqualTo(aliceId);
+         assertThat(changed.path("russianWording").asString()).isEqualTo("feminine");
+         bob.command("sync", id, Map.of());
+         assertThat(bob.event("conversation-open", id).path("russianWording").asString()).isEqualTo("feminine");
+         assertThat(bob.foolView(id)).isEqualTo(bobDeal);
+
+         bob.fool("resign", id, bobDeal, "resign", null);
+         JsonNode aliceFinished = alice.foolView(id);
+         JsonNode bobFinished = bob.foolView(id);
+         assertThat(aliceFinished.path("game").path("result").path("winner")).isEqualTo(aliceDeal.path("seat"));
+         bob.sessionRequest("wording", Map.of("requestId", "after-game", "russianWording", "masculine"));
+         bob.sessionEvent("session-wording-changed", "after-game");
+         JsonNode losingSubject = alice.sessionEvent("participant-label", null);
+         assertThat(losingSubject.path("participantId").asString()).isEqualTo(bobId);
+         assertThat(losingSubject.path("russianWording").asString()).isEqualTo("masculine");
+         alice.command("sync", id, Map.of());
+         JsonNode restored = alice.event("conversation-open", id);
+         assertThat(restored.path("participantId").asString()).isEqualTo(bobId);
+         assertThat(restored.path("russianWording").asString()).isEqualTo("masculine");
+         assertThat(alice.foolView(id)).isEqualTo(aliceFinished);
+         bob.command("sync", id, Map.of());
+         assertThat(bob.event("conversation-open", id).path("russianWording").asString()).isEqualTo("feminine");
+         assertThat(bob.foolView(id)).isEqualTo(bobFinished);
+      }
+   }
+
+   @Test
+   void malformedWordingCannotResetSavedFormOrBypassTheNameLock() throws Exception
+   {
+      try (Client alice = open())
+      {
+         alice.join("general");
+         String chosen = "Locked " + UUID.randomUUID().toString().substring(0, 6);
+         alice.sessionRequest("name", Map.of("requestId", "choose", "name", chosen, "russianWording", "feminine"));
+         alice.sessionEvent("session-name-changed", "choose");
+         var malformed = new ArrayList<Object>(List.of(7, true, List.of("masculine"), Map.of("value", "masculine")));
+         malformed.add(null);
+         for (int index = 0; index < malformed.size(); index++)
+         {
+            var body = new HashMap<String, Object>();
+            String requestId = "malformed-" + index;
+            body.put("requestId", requestId);
+            body.put("russianWording", malformed.get(index));
+            alice.sessionRequest("wording", body);
+            JsonNode rejected = alice.sessionEvent("session-wording-error", requestId);
+            assertThat(rejected.path("russianWording").asString()).isEqualTo("feminine");
+            assertThat(rejected.path("label").asString()).isEqualTo(chosen);
+            assertThat(rejected.path("canChangeName").asBoolean()).isFalse();
+         }
+         alice.sessionRequest("name", Map.of("requestId", "locked", "name", "Replacement", "russianWording", "masculine"));
+         JsonNode locked = alice.sessionEvent("session-name-error", "locked");
+         assertThat(locked.path("code").asString()).isEqualTo("nameLocked");
+         assertThat(locked.path("russianWording").asString()).isEqualTo("feminine");
+         assertThat(locked.path("label").asString()).isEqualTo(chosen);
+         alice.sessionRequest("wording", Map.of("requestId", "neutral", "russianWording", "neutral"));
+         JsonNode reset = alice.sessionEvent("session-wording-changed", "neutral");
+         assertThat(reset.path("russianWording").asString()).isEqualTo("neutral");
+         assertThat(reset.path("label").asString()).isEqualTo(chosen);
+         assertThat(reset.path("canChangeName").asBoolean()).isFalse();
+      }
    }
 
    /** Checks that Room sends reach each eligible subscriber once and switches revoke old subscriptions. */
@@ -130,6 +312,24 @@ class ChatIntegrationTest
       }
    }
 
+   @Test
+   void connectionRejectionIncludesLocalizedErrorCode() throws Exception
+   {
+      InMemorySocket socket = new InMemorySocket();
+      webSockets.afterConnectionEstablished(socket);
+      try
+      {
+         webSockets.handleMessage(socket,
+            new TextMessage("CONNECT\naccept-version:1.2\nhost:localhost\ntab-id:invalid\n\n\0"));
+         assertThat(socket.received.poll(5, TimeUnit.SECONDS)).startsWith("ERROR\n")
+            .contains("error-code:invalidTab\n", "message:A valid tab ID is required.\n");
+      }
+      finally
+      {
+         webSockets.afterConnectionClosed(socket, CloseStatus.PROTOCOL_ERROR);
+      }
+   }
+
    /** Checks message length after trimming and verifies that only the sender sees validation errors. */
    @Test
    void validatesTheTrimmedTextAndKeepsErrorsPrivate() throws Exception
@@ -141,7 +341,7 @@ class ChatIntegrationTest
 
          alice.heartbeat();
          alice.send("general", "blank", " \t\n\u00a0");
-         alice.notice("error", "blank");
+         assertThat(alice.notice("error", "blank").path("code").asString()).isEqualTo("messageLength");
          alice.send("general", "over-limit", "é".repeat(2001));
          alice.notice("error", "over-limit");
          alice.send("unknown", "unknown", "This room does not exist");
@@ -226,7 +426,8 @@ class ChatIntegrationTest
          assertThat(alice.sessionEvent("session-name-error", "invisible").path("message").asString())
             .contains("visible text");
          alice.changeName("direction-override", "Élodie\u202E!");
-         alice.sessionEvent("session-name-error", "direction-override");
+         assertThat(alice.sessionEvent("session-name-error", "direction-override").path("code").asString())
+            .isEqualTo("nameInvisible");
          alice.changeName("valid", "  Élodie!  ");
          JsonNode changed = alice.sessionEvent("session-name-changed", "valid");
          assertThat(changed.path("label").asString()).isEqualTo("Élodie!");
@@ -379,6 +580,185 @@ class ChatIntegrationTest
       }
    }
 
+   @Test
+   void crossedFoolOffersRequireAcceptanceAndDealPrivateHands() throws Exception
+   {
+      try (Client alice = new Client(UUID.randomUUID(), UUID.randomUUID());
+           Client bob = new Client(UUID.randomUUID(), UUID.randomUUID());
+           Client outsider = new Client(UUID.randomUUID(), UUID.randomUUID()))
+      {
+         alice.join("general");
+         bob.join("general");
+         alice.subscribeFool();
+         bob.subscribeFool();
+         outsider.subscribeFool();
+         String id = startConversation(alice, bob, null);
+         JsonNode idle = alice.foolView(id);
+         JsonNode bobIdle = bob.foolView(id);
+         alice.fool("offer", id, idle, "first", null);
+         JsonNode offered = alice.foolView(id);
+         JsonNode received = bob.foolView(id);
+         bob.fool("offer", id, bobIdle, "crossed", null);
+         assertThat(bob.foolView(id)).isEqualTo(received);
+         assertThat(offered.path("game").isNull()).isTrue();
+
+         alice.fool("accept", id, offered, "self-accept", null);
+         assertThat(alice.foolEvent("fool-error", id).path("data")).isEqualTo(offered);
+         bob.fool("accept", id, received, "accept", null);
+         JsonNode aliceDeal = alice.foolView(id);
+         JsonNode bobDeal = bob.foolView(id);
+         assertThat(aliceDeal.path("gameId")).isEqualTo(bobDeal.path("gameId"));
+         assertThat(aliceDeal.path("seat")).isNotEqualTo(bobDeal.path("seat"));
+         assertPrivateDeal(aliceDeal.path("game"), bobDeal.path("game"));
+         assertPrivateDeal(bobDeal.path("game"), aliceDeal.path("game"));
+
+         outsider.fool("resign", id, aliceDeal, "outsider", null);
+         assertThat(outsider.foolEvent("fool-error", id).path("data").isNull()).isTrue();
+         boolean aliceLeads = aliceDeal.path("game").path("actor").equals(aliceDeal.path("seat"));
+         Client leader = aliceLeads ? alice : bob;
+         Client defender = aliceLeads ? bob : alice;
+         JsonNode deal = aliceLeads ? aliceDeal : bobDeal;
+         String card = deal.path("game").path("hand").get(0).asString();
+
+         leader.fool("play", id, deal, "lead", card);
+         JsonNode accepted = leader.foolEvent("fool-view", id);
+         JsonNode played = accepted.path("data");
+         JsonNode peerAccepted = defender.foolEvent("fool-view", id);
+         JsonNode defending = peerAccepted.path("data");
+         assertThat(accepted.path("play").path("card").asString()).isEqualTo(card);
+         assertThat(accepted.path("play").path("seat")).isEqualTo(deal.path("seat"));
+         assertThat(accepted.path("play").path("bout")).isEqualTo(deal.path("game").path("bout"));
+         assertThat(peerAccepted.path("play")).isEqualTo(accepted.path("play"));
+         assertThat(played.path("revision").asLong()).isEqualTo(deal.path("revision").asLong() + 1);
+         assertThat(defending.path("game").path("table").get(0).path("attack").asString()).isEqualTo(card);
+         leader.fool("play", id, deal, "lead", card);
+         JsonNode duplicate = leader.foolEvent("fool-view", id);
+         assertThat(duplicate.path("data")).isEqualTo(played);
+         assertThat(duplicate.path("play").isNull()).isTrue();
+         leader.fool("resign", id, deal, "stale", null);
+         JsonNode stale = leader.foolEvent("fool-error", id);
+         assertThat(stale.path("code").asString()).isEqualTo("foolTableChanged");
+         assertThat(stale.path("data")).isEqualTo(played);
+         assertThat(stale.path("play").isNull()).isTrue();
+
+         defender.command("send", id, Map.of("requestId", "chat", "text", "Your move"));
+         assertThat(leader.event("conversation-message", id).path("data").path("text").asString())
+            .isEqualTo("Your move");
+         defender.fool("resign", id, defending, "resign", null);
+         JsonNode result = leader.foolView(id).path("game").path("result");
+         assertThat(result.path("reason").asString()).isEqualTo("resign");
+         assertThat(result.path("winner")).isEqualTo(played.path("seat"));
+         assertThat(defender.foolView(id).path("game").path("result")).isEqualTo(result);
+         outsider.expectSilence();
+      }
+   }
+
+   @Test
+   void reportsTheAcceptedFinishingCardWithoutReplayingItOnSync() throws Exception
+   {
+      try (Client alice = new Client(UUID.randomUUID(), UUID.randomUUID());
+           Client bob = new Client(UUID.randomUUID(), UUID.randomUUID()))
+      {
+         alice.join("general");
+         bob.join("general");
+         alice.subscribeFool();
+         bob.subscribeFool();
+         String id = startConversation(alice, bob, null);
+         JsonNode aliceIdle = alice.foolView(id);
+         bob.foolView(id);
+         Client attacker = aliceIdle.path("seat").asInt() == 0 ? alice : bob;
+         Client defender = attacker == alice ? bob : alice;
+         var game = new FoolGame(List.of(List.of("7C", "QC"), List.of("9C")), List.of(), "H", null,
+            0, 0, "lead", List.of(), 1, 1, 0, null, null);
+         var saved = new HashMap<String, Object>();
+         saved.put("gameId", "animation-game");
+         saved.put("revision", 1L);
+         saved.put("game", game);
+         store.transaction(() -> {
+            store.saveFoolState(id, JSON.writeValueAsString(saved));
+            return null;
+         });
+         attacker.command("sync", id, Map.of());
+         JsonNode restored = attacker.foolEvent("fool-view", id);
+         assertThat(restored.path("play").isNull()).isTrue();
+         attacker.fool("play", id, restored.path("data"), "attack", "7C");
+         attacker.foolView(id);
+         JsonNode defending = defender.foolView(id);
+         defender.fool("play", id, defending, "cover", "9C");
+         JsonNode finished = defender.foolEvent("fool-view", id);
+         JsonNode peerFinished = attacker.foolEvent("fool-view", id);
+         assertThat(finished.path("data").path("game").path("table").isEmpty()).isTrue();
+         assertThat(finished.path("play").path("card").asString()).isEqualTo("9C");
+         assertThat(finished.path("play").path("seat").asInt()).isEqualTo(1);
+         assertThat(finished.path("play").path("bout").asInt()).isEqualTo(1);
+         assertThat(peerFinished.path("play")).isEqualTo(finished.path("play"));
+         defender.command("sync", id, Map.of());
+         JsonNode synced = defender.foolEvent("fool-view", id);
+         assertThat(synced.path("data")).isEqualTo(finished.path("data"));
+         assertThat(synced.path("play").isNull()).isTrue();
+      }
+   }
+
+   private static void assertPrivateDeal(JsonNode game, JsonNode other)
+   {
+      assertThat(game.path("hand").size()).isEqualTo(6);
+      assertThat(game.path("opponentCount").asInt()).isEqualTo(6);
+      assertThat(game.path("stockCount").asInt()).isEqualTo(24);
+      assertThat(game.has("stock")).isFalse();
+      for (JsonNode card : other.path("hand"))
+      {
+         if (!card.equals(game.path("openerCard")))
+         {
+            assertThat(game.toString()).doesNotContain(card.toString());
+         }
+      }
+   }
+
+   @Test
+   void disconnectClearsTheOfferAndRefreshRestoresTheSameDeal() throws Exception
+   {
+      UUID bobKey = UUID.randomUUID();
+      try (Client alice = new Client(UUID.randomUUID(), UUID.randomUUID()))
+      {
+         alice.join("general");
+         alice.subscribeFool();
+         String id;
+         try (Client bob = new Client(UUID.randomUUID(), bobKey))
+         {
+            bob.join("general");
+            bob.subscribeFool();
+            id = startConversation(alice, bob, null);
+            alice.fool("offer", id, alice.foolView(id), "interrupted", null);
+            bob.foolView(id);
+            assertThat(alice.foolView(id).path("offerId").asString()).isNotBlank();
+            bob.foolView(id);
+         }
+         JsonNode offline = alice.foolView(id);
+         assertThat(offline.path("peerOnline").asBoolean()).isFalse();
+         assertThat(offline.path("offerId").isNull()).isTrue();
+         JsonNode bobDeal;
+         try (Client bob = new Client(UUID.randomUUID(), bobKey))
+         {
+            bob.subscribeFool();
+            bob.command("sync", id, Map.of());
+            JsonNode fresh = bob.foolView(id);
+            assertThat(fresh.path("offerId").isNull()).isTrue();
+            alice.fool("offer", id, alice.foolView(id), "offer-again", null);
+            alice.foolView(id);
+            bob.fool("accept", id, bob.foolView(id), "accept", null);
+            alice.foolView(id);
+            bobDeal = bob.foolView(id);
+         }
+         assertThat(alice.foolView(id).path("peerOnline").asBoolean()).isFalse();
+         try (Client bob = new Client(UUID.randomUUID(), bobKey))
+         {
+            bob.subscribeFool();
+            bob.command("sync", id, Map.of());
+            assertThat(bob.foolView(id)).isEqualTo(bobDeal);
+         }
+      }
+   }
+
    /** Checks that Room switches cancel Invitations and replacement sockets revoke old access. */
    @Test
    void cancelsPendingInvitationsAndRevokesAReplacedSocket() throws Exception
@@ -396,10 +776,12 @@ class ChatIntegrationTest
          assertThat(alice.event("conversation-invited", pending).path("data").path("roomId").asString())
             .isEqualTo("general");
          oldBob.join("java");
-         oldBob.event("conversation-invitation-removed", pending);
+         assertThat(oldBob.event("conversation-invitation-removed", pending).path("code").asString())
+            .isEqualTo("invitationEnded");
          alice.event("conversation-invitation-removed", pending);
          oldBob.command("accept", pending, Map.of());
-         oldBob.event("conversation-error", pending);
+         assertThat(oldBob.event("conversation-error", pending).path("code").asString())
+            .isEqualTo("invitationUnavailable");
 
          oldBob.join("general");
          String id = startConversation(alice, oldBob, null);
@@ -593,6 +975,48 @@ class ChatIntegrationTest
             "content-type", "application/json"), JSON.writeValueAsString(body));
       }
 
+      void subscribeFool()
+      {
+         frame("SUBSCRIBE", Map.of("id", "fool-control", "destination", "/user/queue/fool"), "");
+      }
+
+      void fool(String action, String id, JsonNode view, String requestId, String card)
+      {
+         var body = new HashMap<String, Object>();
+         body.put("requestId", requestId);
+         body.put("revision", view.path("revision").asLong());
+         body.put("offerId", view.path("offerId").asString(null));
+         body.put("gameId", view.path("gameId").asString(null));
+         body.put("card", card);
+         frame("SEND", Map.of("destination", "/app/conversations/" + id + "/fool/" + action,
+            "content-type", "application/json"), JSON.writeValueAsString(body));
+      }
+
+      JsonNode foolView(String id) throws Exception
+      {
+         return foolEvent("fool-view", id).path("data");
+      }
+
+      JsonNode foolEvent(String type, String id) throws Exception
+      {
+         while (true)
+         {
+            String frame = nextFrame();
+            assertThat(frame).startsWith("MESSAGE\n");
+            JsonNode event = JSON.readTree(frame.substring(frame.indexOf("\n\n") + 2, frame.length() - 1));
+            if (frame.contains("\ndestination:/user/queue/chat\n"))
+            {
+               assertThat(event.path("type").asString()).startsWith("conversation-");
+               conversationInbox.add(event);
+               continue;
+            }
+            assertThat(frame).contains("\ndestination:/user/queue/fool\n");
+            assertThat(event.path("type").asString()).isEqualTo(type);
+            assertThat(event.path("id").asString()).isEqualTo(id);
+            return event;
+         }
+      }
+
       /** Waits for the named roster entry and returns its public Participant ID. */
       String rosterTarget(String guest) throws Exception
       {
@@ -664,6 +1088,12 @@ class ChatIntegrationTest
          subscribe(roomId);
          assertThat(notice("ready", requestId).path("roomId").asString()).isEqualTo(roomId);
          return joined;
+      }
+
+      void sessionRequest(String action, Map<String, ?> body)
+      {
+         frame("SEND", Map.of("destination", "/app/session/" + action, "content-type", "application/json"),
+            JSON.writeValueAsString(body));
       }
 
       /** Submits a display-name claim with a request ID. */

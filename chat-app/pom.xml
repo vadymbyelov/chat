@@ -14,6 +14,7 @@
   <version>0.1.0-SNAPSHOT</version>
   <properties>
     <java.version>25</java.version>
+    <start-class>dev.localchat.ChatApplication</start-class>
   </properties>
   <dependencies>
     <dependency>
@@ -75,6 +76,9 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <mainClass>${start-class}</mainClass>
+        </configuration>
       </plugin>
     </plugins>
   </build>

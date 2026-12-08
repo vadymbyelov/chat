@@ -25,6 +25,7 @@ final class Conversations
    private static final Logger LOG = LoggerFactory.getLogger(Conversations.class);
 
    private final ConversationStore store;
+   private final FoolTables foolTables;
    private final ObjectProvider<SimpMessagingTemplate> messages;
    private final Clock clock;
 
@@ -44,6 +45,7 @@ final class Conversations
    Conversations(ConversationStore store, ObjectProvider<SimpMessagingTemplate> messages, Clock clock)
    {
       this.store = store;
+      this.foolTables = new FoolTables(store);
       this.messages = messages;
       this.clock = clock;
       long now = clock.millis();
@@ -52,6 +54,12 @@ final class Conversations
          store.sweep(now);
          return null;
       });
+   }
+
+   /** Includes every durable open Conversation, even when both Participants are offline. */
+   synchronized ConversationStore.AdminCounts adminCounts()
+   {
+      return store.transaction(store::adminCounts);
    }
 
    /** Registers the Participant and updates Session and Conversation presence in one transaction. */
@@ -72,21 +80,23 @@ final class Conversations
       });
       pendingDisconnects.clear();
 
-      Presence current = new Presence(sessionId, key, participantId, connected.participant().label());
+      Presence current = new Presence(sessionId, key, participantId, connected.participant().label(), connected.participant().russianWording());
       Presence previous = online.put(key, current);
       sessions.put(sessionId, current);
       if (previous != null)
       {
          sessions.remove(previous.sessionId);
+         foolTables.disconnected(previous.key);
          cancelInvitations(previous);
          emit(previous, "conversation-replaced", null, null);
          roster(previous.roomId);
       }
+      updateFoolPeer(key);
       return connected;
    }
 
    /** Updates the roster and notifies affected Invitation and Conversation peers of a label change. */
-   synchronized void labelChanged(String key, String participantId, String label)
+   synchronized void labelChanged(String key, String participantId, String label, String russianWording)
    {
       if (key == null)
       {
@@ -98,6 +108,7 @@ final class Conversations
       if (guest != null)
       {
          guest.label = label;
+         guest.russianWording = russianWording;
          roster(guest.roomId);
          for (Invitation invitation : invitations.values())
          {
@@ -121,7 +132,7 @@ final class Conversations
       }
       for (Presence recipient : recipients)
       {
-         ChatSessions.reply(messages.getObject(), recipient.sessionId, new LabelNotice("participant-label", participantId, label));
+         ChatSessions.reply(messages.getObject(), recipient.sessionId, new ChatSessions.LabelNotice(participantId, label, russianWording));
       }
    }
 
@@ -152,11 +163,13 @@ final class Conversations
          return;
       }
       online.remove(guest.key);
+      foolTables.disconnected(guest.key);
       pendingDisconnects.put(guest.key, clock.millis());
 
       try
       {
          cleanUp();
+         updateFoolPeer(guest.key);
       }
       catch (IllegalStateException failure)
       {
@@ -221,7 +234,7 @@ final class Conversations
          case "accept", "decline" -> respond(guest, action, id);
          case "send" -> send(guest, id, request, text);
          case "exit", "dismiss" -> end(guest, action, id);
-         default -> throw new IllegalArgumentException("Unsupported conversation action.");
+         default -> error(guest, id, ChatFeedback.conversationUnknownAction);
       }
    }
 
@@ -261,6 +274,7 @@ final class Conversations
       if (snapshot.open() != null)
       {
          emitOpen(guest, snapshot.open().id(), snapshot.other());
+         sendFool(guest, snapshot.open(), foolTables.current(snapshot.open().id()), null, null);
          for (var line : snapshot.transcript())
          {
             emit(guest, "conversation-message", snapshot.open().id(), line);
@@ -284,27 +298,31 @@ final class Conversations
       Presence to = sessions.values().stream().filter(guest -> guest.publicId.equals(target)).findFirst().orElse(null);
       if (!sameRoom(from, to) || from == to)
       {
-         error(from, null, "That guest is unavailable.");
+         error(from, null, ChatFeedback.guestUnavailable);
          return;
       }
       boolean busy = store.transaction(() -> store.openFor(from.key) != null || store.openFor(to.key) != null);
       if (busy)
       {
-         error(from, null, "One of you already has an open Conversation.");
+         error(from, null, ChatFeedback.conversationAlreadyOpen);
          return;
       }
       boolean pending = invitations.values().stream().anyMatch(invitation ->
          (invitation.from() == from && invitation.to() == to) || (invitation.from() == to && invitation.to() == from));
       if (pending)
       {
-         error(from, null, "An Invitation between you is already pending.");
+         error(from, null, ChatFeedback.invitationAlreadyPending);
          return;
       }
 
       String id = UUID.randomUUID().toString();
+      store.transaction(() -> {
+         store.invitationSent();
+         return null;
+      });
       invitations.put(id, new Invitation(id, from, to));
-      emit(to, "conversation-invitation", id, new InvitationGuest(from.publicId, from.label, from.roomId));
-      emit(from, "conversation-invited", id, new InvitationGuest(to.publicId, to.label, to.roomId));
+      emit(to, "conversation-invitation", id, new InvitationGuest(from.publicId, from.label, from.roomId, from.russianWording));
+      emit(from, "conversation-invited", id, new InvitationGuest(to.publicId, to.label, to.roomId, to.russianWording));
    }
 
    /** Validates an Invitation response and opens a Conversation on acceptance. */
@@ -314,13 +332,13 @@ final class Conversations
       if (invitation == null || invitation.to() != to || !sameRoom(invitation.from(), to)
           || online.get(invitation.from().key) != invitation.from())
       {
-         error(to, id, "That Invitation is unavailable.");
+         error(to, id, ChatFeedback.invitationUnavailable);
          return;
       }
       Presence from = invitation.from();
       if ("decline".equals(action))
       {
-         finishInvitation(invitation, "Invitation declined.");
+         finishInvitation(invitation, ChatFeedback.invitationDeclined);
          return;
       }
 
@@ -331,19 +349,95 @@ final class Conversations
             return null;
          }
          var created = store.create(from.key, assignedLabel(from), to.key, assignedLabel(to));
+         store.invitationAccepted();
          store.checkpoint(now);
          return created;
       });
       if (conversation == null)
       {
-         finishInvitation(invitation, "One of you already has an open Conversation.");
+         finishInvitation(invitation, ChatFeedback.conversationAlreadyOpen);
          return;
       }
       finishInvitation(invitation, null);
       cancelInvitations(from);
       cancelInvitations(to);
-      emitOpen(from, conversation.id(), new Guest(to.publicId, to.label));
-      emitOpen(to, conversation.id(), new Guest(from.publicId, from.label));
+      emitOpen(from, conversation.id(), new Guest(to.publicId, to.label, to.russianWording));
+      emitOpen(to, conversation.id(), new Guest(from.publicId, from.label, from.russianWording));
+      var table = foolTables.current(conversation.id());
+      sendFool(from, conversation, table, null, null);
+      sendFool(to, conversation, table, null, null);
+   }
+
+   /** Resolves the acting seat from the current socket and publishes only committed changes. */
+   synchronized void fool(String sessionId, String id, String action, FoolTables.Command command)
+   {
+      Presence guest = sessions.get(sessionId);
+      if (guest == null)
+      {
+         return;
+      }
+      var conversation = store.transaction(() -> store.open(id));
+      if (conversation == null || !conversation.includes(guest.key))
+      {
+         ChatSessions.foolReply(messages.getObject(), sessionId,
+            new FoolTables.Event("fool-error", id, command.requestId(), ChatFeedback.conversationUnavailable.english,
+               null, ChatFeedback.conversationUnavailable, null));
+         return;
+      }
+
+      var peer = online.get(conversation.other(guest.key));
+      var table = foolTables.current(id);
+      FoolTables.Table next;
+      try
+      {
+         next = foolTables.change(conversation, table, seat(conversation, guest), peer != null, action, command);
+      }
+      catch (ChatFeedback.Rejected invalid)
+      {
+         sendFool(guest, conversation, table, command.requestId(), invalid.feedback);
+         return;
+      }
+      FoolTables.Play play = "play".equals(action) && table != next
+         ? new FoolTables.Play(command.card(), seat(conversation, guest), table.view(0, true).game().bout()) : null;
+      sendFool(guest, conversation, next, command.requestId(), null, play);
+      if (peer != null && table != next)
+      {
+         sendFool(peer, conversation, next, null, null, play);
+      }
+   }
+
+   /** Refreshes the peer's game availability when a socket joins, disconnects, or is replaced. */
+   private void updateFoolPeer(String key)
+   {
+      var conversation = store.transaction(() -> store.openFor(key));
+      if (conversation != null)
+      {
+         var peer = online.get(conversation.other(key));
+         if (peer != null)
+         {
+            sendFool(peer, conversation, foolTables.current(conversation.id()), null, null);
+         }
+      }
+   }
+
+   private static int seat(ConversationStore.Conversation conversation, Presence guest)
+   {
+      return conversation.firstKey().equals(guest.key) ? 0 : 1;
+   }
+
+   private void sendFool(Presence guest, ConversationStore.Conversation conversation, FoolTables.Table table,
+                         String requestId, ChatFeedback error)
+   {
+      sendFool(guest, conversation, table, requestId, error, null);
+   }
+
+   private void sendFool(Presence guest, ConversationStore.Conversation conversation, FoolTables.Table table,
+                         String requestId, ChatFeedback error, FoolTables.Play play)
+   {
+      var view = table.view(seat(conversation, guest), online.containsKey(conversation.other(guest.key)));
+      ChatSessions.foolReply(messages.getObject(), guest.sessionId,
+         new FoolTables.Event(error == null ? "fool-view" : "fool-error", conversation.id(), requestId,
+            ChatFeedback.english(error), view, error, play));
    }
 
    /** Stores a private message idempotently and delivers it to the sender and online peer. */
@@ -351,13 +445,13 @@ final class Conversations
    {
       if (!ChatSessions.validRequest(request))
       {
-         error(from, id, "A valid request ID is required.");
+         error(from, id, ChatFeedback.requestIdRequired);
          return;
       }
       String trimmed = ChatSessions.validText(text);
       if (trimmed == null)
       {
-         error(from, id, "Enter a message between 1 and 2,000 characters.");
+         error(from, id, ChatFeedback.messageLength);
          return;
       }
 
@@ -375,12 +469,12 @@ final class Conversations
       });
       if (sent == null)
       {
-         error(from, id, "That Conversation is unavailable.");
+         error(from, id, ChatFeedback.conversationUnavailable);
          return;
       }
 
       emit(online.get(sent.conversation().other(from.key)),
-         new Event("conversation-message", id, sent.line(), sent.inserted(), null));
+         new Event("conversation-message", id, sent.line(), sent.inserted(), null, null));
       emit(from, "conversation-message", id, sent.line());
       emit(from, "conversation-sent", id, request);
    }
@@ -424,6 +518,7 @@ final class Conversations
          emitEnd(guest, result.end());
          if (result.newlyEnded())
          {
+            foolTables.closed(id);
             String other = result.end().firstKey().equals(guest.key) ? result.end().secondKey() : result.end().firstKey();
             Presence recipient = online.get(other);
             if (recipient != null)
@@ -445,7 +540,7 @@ final class Conversations
       for (Presence guest : people)
       {
          var others = people.stream().filter(other -> other != guest)
-            .map(other -> new Guest(other.publicId, other.label))
+            .map(other -> new Guest(other.publicId, other.label, other.russianWording))
             .sorted(java.util.Comparator.comparing(Guest::label)).toList();
          emit(guest, "conversation-roster", roomId, others);
       }
@@ -464,12 +559,12 @@ final class Conversations
          .filter(invitation -> invitation.from() == guest || invitation.to() == guest).toList();
       for (Invitation invitation : cancelled)
       {
-         finishInvitation(invitation, "Invitation is no longer available.");
+         finishInvitation(invitation, ChatFeedback.invitationEnded);
       }
    }
 
    /** Removes an Invitation and notifies both Participants of the outcome. */
-   private void finishInvitation(Invitation invitation, String message)
+   private void finishInvitation(Invitation invitation, ChatFeedback message)
    {
       invitations.remove(invitation.id());
       emit(invitation.from(), "conversation-invitation-removed", invitation.id(), message);
@@ -488,19 +583,20 @@ final class Conversations
    {
       String participantId = SessionNames.participantId(key);
       var participant = SessionNames.visibleParticipant(store, participantId, now);
-      return new Guest(participantId, participant == null ? conversation.label(key) : participant.label());
+      return new Guest(participantId, participant == null ? conversation.label(key) : participant.label(),
+         participant == null ? "neutral" : participant.russianWording());
    }
 
    /** Combines a stored line with its sender's current public identity for delivery. */
    private static PrivateMessage privateMessage(ConversationStore.ChatLine line, Guest sender)
    {
-      return new PrivateMessage(line.id(), sender.id(), sender.label(), line.text(), line.sentAt());
+      return new PrivateMessage(line.id(), sender.id(), sender.label(), line.text(), line.sentAt(), sender.russianWording());
    }
 
    /** Signals an open Conversation and identifies the other Participant. */
    private void emitOpen(Presence guest, String id, Guest other)
    {
-      emit(guest, new Event("conversation-open", id, other.label(), false, other.id()));
+      emit(guest, new Event("conversation-open", id, other.label(), false, other.id(), null, other.russianWording()));
    }
 
    /** Sends the Conversation end state with recipient-specific acknowledgement details. */
@@ -511,7 +607,7 @@ final class Conversations
    }
 
    /** Sends a private Conversation error to the affected Participant. */
-   private void error(Presence guest, String id, String message)
+   private void error(Presence guest, String id, ChatFeedback message)
    {
       emit(guest, "conversation-error", id, message);
    }
@@ -519,7 +615,14 @@ final class Conversations
    /** Builds and sends a standard Conversation event. */
    private void emit(Presence guest, String type, String id, Object data)
    {
-      emit(guest, new Event(type, id, data, false, null));
+      if (data instanceof ChatFeedback feedback)
+      {
+         emit(guest, new Event(type, id, feedback.english, false, null, feedback));
+      }
+      else
+      {
+         emit(guest, new Event(type, id, data, false, null, null));
+      }
    }
 
    /** Delivers a Conversation event if the recipient has an online presence. */
@@ -537,15 +640,17 @@ final class Conversations
       private final String key;
       private final String publicId;
       private String label;
+      private String russianWording;
       private String roomId;
 
       /** Creates socket presence with the Participant's stored key and public identity. */
-      private Presence(String sessionId, String key, String publicId, String label)
+      private Presence(String sessionId, String key, String publicId, String label, String russianWording)
       {
          this.sessionId = sessionId;
          this.key = key;
          this.publicId = publicId;
          this.label = label;
+         this.russianWording = russianWording;
       }
    }
 
@@ -556,10 +661,23 @@ final class Conversations
    private record EndResult(ConversationStore.End end, boolean newlyEnded) {}
    record Event(String type, String id, Object data,
                 @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean incomingMessage,
-                @JsonInclude(JsonInclude.Include.NON_NULL) String participantId) {}
-   private record LabelNotice(String type, String participantId, String label) {}
-   private record PrivateMessage(long id, String participantId, String sender, String text, String sentAt) {}
-   record Guest(String id, String label) {}
-   record InvitationGuest(String id, String label, String roomId) {}
+                @JsonInclude(JsonInclude.Include.NON_NULL) String participantId,
+                @JsonInclude(JsonInclude.Include.NON_NULL) ChatFeedback code,
+                @JsonInclude(JsonInclude.Include.NON_NULL) String russianWording)
+   {
+      Event(String type, String id, Object data, boolean incomingMessage, String participantId, ChatFeedback code)
+      {
+         this(type, id, data, incomingMessage, participantId, code, null);
+      }
+   }
+   private record PrivateMessage(long id, String participantId, String sender, String text, String sentAt, String russianWording) {}
+   record Guest(String id, String label, String russianWording)
+   {
+      Guest(String id, String label)
+      {
+         this(id, label, "neutral");
+      }
+   }
+   record InvitationGuest(String id, String label, String roomId, String russianWording) {}
    record EndNotice(boolean automatic, boolean acknowledge, long expiresAt) {}
 }

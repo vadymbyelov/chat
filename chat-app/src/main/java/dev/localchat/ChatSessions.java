@@ -21,7 +21,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
-import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.MessageHandler;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
@@ -39,10 +38,12 @@ class ChatSessions implements ExecutorChannelInterceptor
 {
    private static final Logger LOG = LoggerFactory.getLogger(ChatSessions.class);
    private static final String CONTROL_QUEUE = "/queue/chat";
+   private static final String FOOL_QUEUE = "/queue/fool";
    private static final String CONTROL_SUBSCRIPTION = "chat-control";
    private static final int TEXT_LIMIT = 2000;
    private static final Pattern APPLICATION_DESTINATION = Pattern.compile(
-      "/app/(?:rooms/[^/]+/(?:join|messages|labels)|session/name|conversations/(?:sync|invite|accept|decline|send|exit|dismiss))");
+      "/app/(?:rooms/[^/]+/(?:join|messages|labels)|session/(?:name|wording)|conversations/(?:sync|invite|accept|decline|send|exit|dismiss)"
+      + "|conversations/[0-9a-f-]{36}/fool/(?:offer|accept|decline|withdraw|play|take|done|resign))");
 
    private final ObjectProvider<SimpleBrokerMessageHandler> broker;
    private final ObjectProvider<SimpMessagingTemplate> messages;
@@ -66,6 +67,14 @@ class ChatSessions implements ExecutorChannelInterceptor
       this.roomLabelProofs = roomLabelProofs;
    }
 
+   /** Captures presence, current counts, and cumulative totals under chat-to-Conversation-to-store locks. */
+   synchronized AdminOverview.Counts adminCounts()
+   {
+      var durable = conversations.adminCounts();
+      return new AdminOverview.Counts(connectionByParticipant.size(), durable.openConversations(),
+         durable.unfinishedGames(), durable.totals());
+   }
+
    /** Rejects unsupported client commands, destinations, and credentials before dispatch. */
    @Override
    public Message<?> preSend(Message<?> message, MessageChannel channel)
@@ -79,7 +88,7 @@ class ChatSessions implements ExecutorChannelInterceptor
          {
             return message;
          }
-         throw new MessageDeliveryException("Unsupported client message.");
+         throw ChatFeedback.unsupportedMessage.rejection();
       }
       switch (command)
       {
@@ -93,18 +102,18 @@ class ChatSessions implements ExecutorChannelInterceptor
             String destination = headers.getDestination();
             if (destination == null || !APPLICATION_DESTINATION.matcher(destination).matches())
             {
-               throw new MessageDeliveryException("Send chat messages through the application endpoint.");
+               throw ChatFeedback.applicationEndpointRequired.rejection();
             }
          }
          case SUBSCRIBE ->
          {
             if (!isSupportedSubscription(headers))
             {
-               throw new MessageDeliveryException("Invalid chat subscription.");
+               throw ChatFeedback.invalidSubscription.rejection();
             }
          }
          case UNSUBSCRIBE, DISCONNECT -> { }
-         default -> throw new MessageDeliveryException("Unsupported client command.");
+         default -> throw ChatFeedback.unsupportedCommand.rejection();
       }
       return message;
    }
@@ -192,7 +201,7 @@ class ChatSessions implements ExecutorChannelInterceptor
           || !roomDestination(session.roomId).equals(headers.getDestination())
           || session.roomSubscription != null)
       {
-         error(sessionId, null, null, "Join a room before subscribing to it.");
+         error(sessionId, null, null, ChatFeedback.roomSubscriptionRequired);
          return null;
       }
       session.roomSubscription = headers.getSubscriptionId();
@@ -205,7 +214,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       Session session = sessions.get(sessionId);
       if (session == null || !Room.exists(roomId))
       {
-         error(sessionId, roomId, requestId, "That room is unavailable.");
+         error(sessionId, roomId, requestId, ChatFeedback.roomUnavailable);
          return;
       }
 
@@ -269,7 +278,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       for (SessionNames.Participant participant : names.labels(observedParticipants))
       {
          session.roomAuthors.add(participant.id());
-         reply(sessionId, new LabelNotice(participant.id(), participant.label()));
+         reply(sessionId, new LabelNotice(participant.id(), participant.label(), participant.russianWording()));
       }
    }
 
@@ -278,24 +287,24 @@ class ChatSessions implements ExecutorChannelInterceptor
    {
       if (!validRequest(requestId))
       {
-         error(sessionId, roomId, null, "A valid request ID is required.");
+         error(sessionId, roomId, null, ChatFeedback.requestIdRequired);
          return;
       }
       Session session = sessions.get(sessionId);
       if (!Room.exists(roomId) || session == null || !roomId.equals(session.roomId))
       {
-         error(sessionId, roomId, requestId, "You can send only to your joined room.");
+         error(sessionId, roomId, requestId, ChatFeedback.roomMembershipRequired);
          return;
       }
       String trimmed = validText(text);
       if (trimmed == null)
       {
-         error(sessionId, roomId, requestId, "Enter a message between 1 and 2,000 characters.");
+         error(sessionId, roomId, requestId, ChatFeedback.messageLength);
          return;
       }
       SessionNames.Participant author = session.participant;
       ChatMessage accepted = new ChatMessage(UUID.randomUUID().toString(), roomId, author.label(),
-         trimmed, Instant.now().toString(), author.id(), roomLabelProofs.issue(roomId, author.id()));
+         trimmed, Instant.now().toString(), author.id(), roomLabelProofs.issue(roomId, author.id()), author.russianWording());
       for (Session receiver : sessions.values())
       {
          if (roomId.equals(receiver.roomId) && receiver.roomSubscription != null)
@@ -310,6 +319,11 @@ class ChatSessions implements ExecutorChannelInterceptor
    /** Applies a display-name claim and reports its result to the requesting session. */
    synchronized void rename(String sessionId, String requestId, String name)
    {
+      rename(sessionId, requestId, name, null);
+   }
+
+   synchronized void rename(String sessionId, String requestId, String name, String russianWording)
+   {
       Session session = sessions.get(sessionId);
       if (session == null)
       {
@@ -318,20 +332,49 @@ class ChatSessions implements ExecutorChannelInterceptor
       if (!validRequest(requestId))
       {
          reply(sessionId, identityNotice("session-name-error", null, null, session.participant,
-            "A valid request ID is required."));
+            ChatFeedback.requestIdRequired));
          return;
       }
-      SessionNames.Rename result = names.rename(session.participant.id(), name);
+      SessionNames.Rename result = names.rename(session.participant.id(), name, russianWording);
       result.expired().forEach(this::rememberLabelChange);
-      if (result.message() != null)
+      if (result.feedback() != null)
       {
-         reply(sessionId, identityNotice("session-name-error", null, requestId, result.participant(), result.message()));
+         reply(sessionId, identityNotice("session-name-error", null, requestId, result.participant(), result.feedback()));
       }
       else
       {
          session.participant = result.participant();
          rememberLabelChange(session.participant);
          reply(sessionId, identityNotice("session-name-changed", null, requestId, session.participant, null));
+      }
+      flushLabelChanges();
+   }
+
+   /** Saves grammatical wording independently of the one-time name choice. */
+   synchronized void wording(String sessionId, String requestId, String russianWording)
+   {
+      Session session = sessions.get(sessionId);
+      if (session == null)
+      {
+         return;
+      }
+      if (!validRequest(requestId))
+      {
+         reply(sessionId, identityNotice("session-wording-error", null, null, session.participant,
+            ChatFeedback.requestIdRequired));
+         return;
+      }
+      SessionNames.Rename result = names.wording(session.participant.id(), russianWording);
+      result.expired().forEach(this::rememberLabelChange);
+      if (result.feedback() != null)
+      {
+         reply(sessionId, identityNotice("session-wording-error", null, requestId, result.participant(), result.feedback()));
+      }
+      else
+      {
+         session.participant = result.participant();
+         rememberLabelChange(session.participant);
+         reply(sessionId, identityNotice("session-wording-changed", null, requestId, session.participant, null));
       }
       flushLabelChanges();
    }
@@ -380,20 +423,20 @@ class ChatSessions implements ExecutorChannelInterceptor
    {
       if (participant.conversationKey() != null)
       {
-         conversations.labelChanged(participant.conversationKey(), participant.id(), participant.label());
+         conversations.labelChanged(participant.conversationKey(), participant.id(), participant.label(), participant.russianWording());
       }
       for (var receiver : sessions.entrySet())
       {
          if (receiver.getValue().roomAuthors.contains(participant.id())
              && !receiver.getValue().participant.id().equals(participant.id()))
          {
-            reply(receiver.getKey(), new LabelNotice(participant.id(), participant.label()));
+            reply(receiver.getKey(), new LabelNotice(participant.id(), participant.label(), participant.russianWording()));
          }
       }
    }
 
    /** Sends a request error to the originating session, if one is known. */
-   void error(String sessionId, String roomId, String requestId, String description)
+   void error(String sessionId, String roomId, String requestId, ChatFeedback description)
    {
       if (sessionId != null)
       {
@@ -409,19 +452,30 @@ class ChatSessions implements ExecutorChannelInterceptor
 
    /** Builds a control notice with optional Participant identity and rename state. */
    private static Notice identityNotice(String type, String roomId, String requestId,
-                                        SessionNames.Participant participant, String message)
+                                        SessionNames.Participant participant, ChatFeedback feedback)
    {
-      return new Notice(type, roomId, requestId, participant == null ? null : participant.label(), message,
-         participant == null ? null : participant.id(), participant == null ? null : participant.canChangeName());
+      return new Notice(type, roomId, requestId, participant == null ? null : participant.label(), ChatFeedback.english(feedback),
+         participant == null ? null : participant.id(), participant == null ? null : participant.canChangeName(), feedback,
+         participant == null ? null : participant.russianWording());
    }
 
    /** Routes a control notice to one WebSocket session's private queue. */
    static void reply(SimpMessagingTemplate messages, String sessionId, Object notice)
    {
+      reply(messages, sessionId, CONTROL_QUEUE, notice);
+   }
+
+   static void foolReply(SimpMessagingTemplate messages, String sessionId, Object notice)
+   {
+      reply(messages, sessionId, FOOL_QUEUE, notice);
+   }
+
+   private static void reply(SimpMessagingTemplate messages, String sessionId, String queue, Object notice)
+   {
       SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
       headers.setSessionId(sessionId);
       headers.setLeaveMutable(true);
-      messages.convertAndSendToUser(sessionId, CONTROL_QUEUE, notice, headers.getMessageHeaders());
+      messages.convertAndSendToUser(sessionId, queue, notice, headers.getMessageHeaders());
    }
 
    /** Reads the required browser tab UUID from a connection frame. */
@@ -434,7 +488,7 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
       catch (IllegalArgumentException invalid)
       {
-         throw new MessageDeliveryException("A valid tab ID is required.");
+         throw ChatFeedback.invalidTab.rejection();
       }
    }
 
@@ -460,9 +514,9 @@ class ChatSessions implements ExecutorChannelInterceptor
       }
       catch (IllegalArgumentException invalid)
       {
-         throw new MessageDeliveryException("A valid Conversation credential is required.");
+         throw ChatFeedback.invalidCredential.rejection();
       }
-      throw new MessageDeliveryException("A valid Conversation credential is required.");
+      throw ChatFeedback.invalidCredential.rejection();
    }
 
    /** Tests whether a request ID is nonblank and within the length limit. */
@@ -510,6 +564,10 @@ class ChatSessions implements ExecutorChannelInterceptor
       {
          return CONTROL_SUBSCRIPTION.equals(id);
       }
+      if (("/user" + FOOL_QUEUE).equals(destination))
+      {
+         return "fool-control".equals(id);
+      }
       return isRoomDestination(destination) && id != null && id.startsWith("room-");
    }
 
@@ -541,15 +599,15 @@ class ChatSessions implements ExecutorChannelInterceptor
    }
 
    record Notice(String type, String roomId, String requestId, String label, String message, String participantId,
-                 Boolean canChangeName) {}
+                 Boolean canChangeName, ChatFeedback code, String russianWording) {}
    record ChatMessage(String id, String roomId, String sender, String text, String sentAt, String participantId,
-                      String roomLabelProof) {}
-   record LabelNotice(String type, String participantId, String label)
+                      String roomLabelProof, String russianWording) {}
+   record LabelNotice(String type, String participantId, String label, String russianWording)
    {
       /** Creates a {@code participant-label} event with the current display name. */
-      LabelNotice(String participantId, String label)
+      LabelNotice(String participantId, String label, String russianWording)
       {
-         this("participant-label", participantId, label);
+         this("participant-label", participantId, label, russianWording);
       }
    }
 }

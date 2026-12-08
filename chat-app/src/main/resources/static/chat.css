@@ -308,6 +308,11 @@ textarea {
    background: #f8fbfa;
 }
 textarea::placeholder { color: #627473; }
+#conversation-text {
+   overflow-wrap: anywhere;
+   overflow-x: hidden;
+   overflow-y: auto;
+}
 .primary {
    border: 1px solid transparent;
    border-radius: .65rem;
@@ -515,3 +520,256 @@ textarea::placeholder { color: #627473; }
    .chat--reading .reading-header { min-height: 42px; padding-block: .3rem; }
    .chat--reading .compose-area { padding-top: .4rem; }
 }
+
+#conversation-view:where(:has(> #fool-panel:not([hidden]))) {
+   grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+#fool-panel {
+   min-height: 0;
+   overflow: auto;
+   overscroll-behavior: contain;
+   border-bottom: 1px solid var(--line);
+   background: #edf4f1;
+}
+.fool-sheet {
+   width: min(100%, var(--reading-width));
+   margin-inline: auto;
+   padding: .65rem clamp(1rem, 4vw, 2.35rem);
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) auto;
+   align-items: center;
+   gap: .25rem .65rem;
+   overflow-wrap: anywhere;
+}
+.fool-heading-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+#fool-heading, #fool-board h4, #fool-status, .fool-stats { margin: 0; }
+#fool-heading { font-size: 1.08rem; }
+#fool-status { grid-column: 1; grid-row: 2; font-size: .92rem; }
+#fool-players { grid-column: 1 / -1; display: grid; gap: .35rem; }
+.fool-player-area {
+   min-width: 0;
+   padding: .5rem .6rem;
+   border: 2px solid #bfcec8;
+   border-radius: .65rem;
+   background: #e9eeec;
+}
+.fool-player-heading { min-width: 0; font-size: .92rem; }
+.fool-player-name { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fool-player-meta {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: .3rem .4rem;
+   min-width: 0;
+   margin-block: .25rem;
+   color: #425651;
+   font-size: .82rem;
+}
+.fool-player-status {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: .3rem .55rem;
+   min-width: 0;
+}
+.fool-player-self .fool-player-status { min-height: 2.4rem; }
+.fool-player-turn { color: #465954; font-size: .86rem; }
+.fool-player-offline { color: #4b5053; font-size: .8rem; font-weight: 650; }
+.fool-player-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.fool-player-actions button { min-height: 2.4rem; }
+.fool-player-active { border-color: #8261a4; background: #eee8fa; }
+.fool-player-active .fool-player-turn { color: #50336e; }
+.fool-player-disconnected { background: #e8e8e6; }
+.fool-opponent-hand {
+   display: inline-flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: .2rem;
+   min-width: 0;
+   max-width: 100%;
+}
+.fool-mini-card-back {
+   display: inline-block;
+   flex: none;
+   width: .9rem;
+   height: 1.3rem;
+   border: 2px solid #fffefa;
+   border-radius: .18rem;
+   background-color: #194d67;
+   background-image:
+      repeating-linear-gradient(45deg, transparent 0 3px, #82a9b9 3px 4px),
+      repeating-linear-gradient(-45deg, transparent 0 3px, #82a9b9 3px 4px);
+   box-shadow: 0 0 0 1px #6d8b91;
+}
+#fool-players .fool-player-area { padding: .4rem .55rem; }
+#fool-players .fool-player-status { min-height: 0; }
+.fool-player-area .fool-hand { margin-block: .5rem 0; }
+#fool-status:empty, #fool-feedback:empty, #fool-actions:empty { display: none; }
+#fool-controls { margin: 0; padding: 0; min-width: 0; border: 0; grid-column: 2; grid-row: 1 / span 2; }
+#fool-board { display: grid; gap: .6rem; }
+#fool-feedback { grid-column: 1 / -1; margin: .35rem 0 0; }
+#fool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+#fool-actions button { min-height: 2.4rem; }
+#fool-panel:has(#fool-toggle:not([hidden])) .fool-sheet {
+   display: flex;
+   flex-direction: column;
+   align-items: stretch;
+   gap: .45rem;
+}
+#conversation-view.playing-fool { grid-template-rows: max-content minmax(0, auto) minmax(min(4rem, 16%), 1fr) auto; }
+.playing-fool #fool-panel { max-height: 44dvh; }
+@media (max-width: 650px) {
+   .fool-player-area { padding: .45rem; }
+}
+@media (max-height: 430px) and (max-width: 849px) {
+   #conversation-view:has(> #fool-panel:not([hidden])) {
+      grid-template-rows: max-content minmax(5rem, auto) minmax(3rem, 1fr) max-content;
+      overflow-y: auto;
+   }
+}
+#fool-board h4 { font-size: .92rem; margin-block: .65rem .4rem; }
+.fool-felt {
+   position: relative;
+   padding: .65rem .85rem;
+   color: #fff;
+   background: #1c5148;
+   border-radius: .65rem;
+}
+.fool-flight-layer {
+   position: absolute;
+   inset: 0;
+   z-index: 2;
+   overflow: hidden;
+   border-radius: inherit;
+   pointer-events: none;
+}
+.fool-flight-card {
+   position: absolute;
+   margin: 0;
+   pointer-events: none;
+   will-change: transform, box-shadow;
+}
+.fool-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .35rem; font-size: .87rem; }
+.fool-table, .fool-hand { display: flex; flex-wrap: wrap; gap: .5rem; }
+.fool-table { container-type: inline-size; align-items: center; min-height: 2.5rem; padding-block: .5rem; }
+.fool-pair { display: flex; align-items: start; }
+.fool-pair .fool-card + .fool-card { margin: 1.3rem 0 0 -1.6rem; }
+.fool-played-pile {
+   display: grid;
+   place-items: center;
+   position: relative;
+   isolation: isolate;
+   flex: 0 1 9rem;
+   width: 9rem;
+   min-width: 0;
+   max-width: 100%;
+   min-height: 10rem;
+}
+.fool-played-pile .fool-pair { display: contents; }
+.fool-played-pile .fool-card,
+.fool-played-pile .fool-card + .fool-card {
+   grid-area: 1 / 1;
+   margin: 0;
+   z-index: var(--pile-layer);
+   transform: translate(var(--pile-x), var(--pile-y)) rotate(var(--pile-rotation));
+   box-shadow: 0 .12rem .3rem #071f294d;
+}
+.fool-played-pile .fool-card[data-latest="true"] {
+   transform: translate(var(--pile-x), var(--pile-y));
+}
+.fool-stock { display: grid; justify-items: start; gap: .35rem; margin-inline-end: .5rem; }
+.fool-stock-cards { display: grid; justify-items: center; padding-inline-end: .25rem; }
+.fool-stock-count { font-size: .87rem; }
+.fool-stats { color: #e5f2ee; font-size: .82rem; line-height: 1.45; }
+.fool-hand { margin-bottom: .65rem; }
+.fool-card, .fool-card-back {
+   width: 5.6rem;
+   height: 7.3rem;
+   flex: none;
+   border: 1px solid #99ada5;
+   border-radius: .66rem;
+}
+.fool-card {
+   display: inline-flex;
+   padding: .44rem .68rem;
+   flex-direction: column;
+   justify-content: space-between;
+   text-align: start;
+   background: #fffefa;
+   color: #18352f;
+   font: bold 2.26rem/1.12 Georgia, serif;
+}
+.fool-card-back {
+   grid-column: 1;
+   grid-row: 1;
+   width: 7.3rem;
+   height: 5.6rem;
+   border: .25rem solid #fffefa;
+   background-color: #194d67;
+   background-image:
+      repeating-linear-gradient(45deg, transparent 0 6px, #82a9b9 6px 7px),
+      repeating-linear-gradient(-45deg, transparent 0 6px, #82a9b9 6px 7px);
+   box-shadow: 1px 1px 0 #617a72, 3px 3px 0 #e1e9e3;
+}
+.fool-card[data-suit="H"], .fool-card[data-suit="D"] { color: #a52c3d; }
+.fool-pip { align-self: end; }
+.fool-stock-cards:has(.fool-card-back) .fool-card {
+   grid-column: 1;
+   grid-row: 1;
+   margin-block-start: 4.6rem;
+   padding-block-start: 1.25rem;
+}
+.fool-pair .fool-card:has(+ .fool-card) .fool-pip { align-self: start; }
+@container (width < 9.6rem) {
+   .fool-pair { flex-direction: column; gap: .2rem; }
+   .fool-pair .fool-card + .fool-card { margin: 0; }
+   .fool-stock { margin-inline-end: 0; }
+   .fool-stock-cards { padding-inline-end: 0; }
+   .fool-card-back { width: min(7.3rem, 100cqi); }
+   .fool-played-pile .fool-card,
+   .fool-played-pile .fool-card + .fool-card {
+      transform: translateY(var(--pile-y)) rotate(var(--pile-rotation));
+   }
+   .fool-played-pile .fool-card[data-latest="true"] { transform: translateY(var(--pile-y)); }
+}
+button.fool-card:enabled { border-bottom: 3px solid var(--accent); }
+button.fool-card:hover:enabled { background: #def1e9; }
+button.fool-card:disabled { opacity: .7; background: #e4e9e5; }
+@media (min-width: 850px) {
+   #conversation-view.playing-fool {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      width: min(100%, 76rem);
+      margin-inline: auto;
+      background: #fff;
+   }
+   .playing-fool .conversation-header { grid-column: 1 / -1; }
+   .playing-fool .reading-header { width: 100%; }
+   .playing-fool #fool-panel {
+      grid-area: 2 / 1 / 4 / 2;
+      max-height: none;
+      border-inline-end: 1px solid var(--line);
+   }
+   .playing-fool .fool-sheet { padding: 1.3rem; }
+   .playing-fool .fool-table { min-height: 5rem; }
+   .playing-fool #private-transcript { grid-area: 2 / 2; }
+   .playing-fool #conversation-compose-area { grid-area: 3 / 2; }
+}
+
+.brand { display: flex; align-items: center; gap: .4rem .75rem; flex-wrap: wrap; }
+.interface-language { font: inherit; font-size: .88rem; padding: .25rem; border-radius: .35rem; }
+.chat--reading .identity strong { overflow-wrap: anywhere; }
+.chat--reading .identity strong, .byline strong, #private-title, .conversation-card span,
+#invitation-toast-title, #fool-status, .fool-meta strong, .fool-stats { white-space: pre-wrap; }
+
+/* Optional grammatical wording stays secondary to choosing a name. */
+#name-dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
+#russian-wording { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+#russian-wording summary { color: var(--accent); cursor: pointer; font-size: .9rem; }
+#wording-help { color: var(--muted); font-size: .85rem; margin: .8rem 0 .4rem; }
+#wording-options { border: 0; margin: 0; padding: 0; min-width: 0; }
+#name-form .wording-option { display: flex; align-items: center; gap: .65rem; padding: .6rem 0; margin: 0; font-size: .9rem; font-weight: 500; }
+.wording-option input { accent-color: var(--accent); flex-shrink: 0; }
+.wording-option input:focus-visible { outline: 2px solid #188975; outline-offset: 3px; }
+.wording-option small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; margin-top: .2rem; overflow-wrap: anywhere; }
+.chat--reading .identity { flex-wrap: wrap; }

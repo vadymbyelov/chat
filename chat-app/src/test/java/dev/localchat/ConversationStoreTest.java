@@ -69,6 +69,8 @@ class ConversationStoreTest
             assertThat(retry.inserted()).isFalse();
             assertThat(retry.line()).isEqualTo(original.line());
             store.append(other, "carol", "1", "unrelated message", START);
+            store.saveFoolState(target.id(), "active deal");
+            store.saveFoolState(other.id(), "previous result");
             return null;
          });
 
@@ -80,6 +82,7 @@ class ConversationStoreTest
             .isInstanceOf(IllegalStateException.class).hasCauseInstanceOf(SQLException.class);
          assertThat(store.transaction(() -> store.open(target.id()))).isEqualTo(target);
          assertThat(store.transaction(() -> store.ended(target.id()))).isNull();
+         assertThat(store.transaction(() -> store.foolState(target.id()))).isEqualTo("active deal");
          assertThat(store.transaction(() -> store.transcript(target.id())))
             .extracting(ConversationStore.ChatLine::text).containsExactly("target message");
 
@@ -87,6 +90,8 @@ class ConversationStoreTest
          var end = store.transaction(() -> store.close(target, "alice", START));
          assertThat(end.owesAck("alice")).isFalse();
          assertThat(end.owesAck("bob")).isTrue();
+         assertThat(store.transaction(() -> store.foolState(target.id()))).isNull();
+         assertThat(store.transaction(() -> store.foolState(other.id()))).isEqualTo("previous result");
          assertThat(store.transaction(() -> store.transcript(target.id()))).isEmpty();
          assertThat(store.transaction(() -> store.transcript(other.id())))
             .extracting(ConversationStore.ChatLine::text).containsExactly("unrelated message");
@@ -110,6 +115,8 @@ class ConversationStoreTest
          store.transaction(() -> {
             store.append(offline, "alice", "1", "remove on timeout", START);
             store.append(alive, "carol", "1", "survives restart", START);
+            store.saveFoolState(offlineId, "outdated move");
+            store.saveFoolState(offlineId, "latest move");
             store.offline(offlineId, START);
             store.checkpoint(checkpoint);
             return null;
@@ -122,6 +129,7 @@ class ConversationStoreTest
       {
          new Conversations(store, null, Clock.fixed(Instant.ofEpochMilli(deadline - 1), ZoneOffset.UTC));
          assertThat(store.transaction(() -> store.open(offlineId))).isNotNull();
+         assertThat(store.transaction(() -> store.foolState(offlineId))).isEqualTo("latest move");
          assertThat(store.transaction(() -> store.transcript(aliveId)))
             .extracting(ConversationStore.ChatLine::text).containsExactly("survives restart");
          store.transaction(() -> {
@@ -130,6 +138,7 @@ class ConversationStoreTest
          });
          assertThat(store.transaction(() -> store.transcript(offlineId))).isEmpty();
          assertThat(store.transaction(() -> store.open(offlineId))).isNull();
+         assertThat(store.transaction(() -> store.foolState(offlineId))).isNull();
          var end = store.transaction(() -> store.ended(offlineId));
          assertThat(end.expiresAt()).isEqualTo(expiry);
          assertThat(end.automatic()).isTrue();

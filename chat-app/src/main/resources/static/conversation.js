@@ -35,9 +35,12 @@ const lastConversationName = "local-chat.last-conversation";
 const invitations = new Map();
 const endNotices = new Map();
 const seenLines = new Set();
+const conversationFeedback = new Map();
+let roster = [];
 let activeConversation;
 let toastInvitationId;
 let announcedInvitationId;
+let announcedEndNoticeId;
 let unreadBeforeOpen;
 let pendingPrivateSend;
 let privateRetry;
@@ -55,6 +58,9 @@ invitationToastReview.addEventListener("click", () => {
    (card ?? privateTitle).focus();
 });
 invitationToastDismiss.addEventListener("click", () => {
+   if (announcedInvitationId === toastInvitationId) {
+      announce("");
+   }
    toastInvitationId = undefined;
    renderInvitationToast();
 });
@@ -72,15 +78,24 @@ document.addEventListener("visibilitychange", () => {
       refreshExpiredEndNotices();
    }
 });
-privateText.addEventListener("input", updatePrivateControls);
+privateText.addEventListener("input", () => {
+   if (conversationFeedback.get(privateError) === "conversation.messageLength"
+       && validMessageLength(privateText.value.trim())) {
+      setConversationFeedback(privateError, "");
+   }
+   updatePrivateControls();
+});
 privateExit.addEventListener("click", () => {
    if (activeConversation && publishConversation("exit", activeConversation.id)) {
+      if (document.activeElement === privateExit) {
+         privateViewButton.focus();
+      }
       exitPending = true;
       exitTimer = setTimeout(() => {
          exitPending = false;
          privateReady = false;
          updatePrivateControls();
-         requestConversationSync("Checking whether Exit completed…");
+         requestConversationSync("conversation.checkExit");
       }, 8000);
       updatePrivateControls();
    }
@@ -91,21 +106,24 @@ privateComposer.addEventListener("submit", event => {
    if (!activeConversation || pendingPrivateSend || exitPending || !body) {
       return;
    }
-   if (body.length > textLimit * 2 || [...body].length > textLimit) {
-      privateError.textContent = "Enter a message between 1 and 2,000 characters.";
+   if (!validMessageLength(body)) {
+      setConversationFeedback(privateError, "conversation.messageLength");
       return;
    }
    const requestId = privateRetry?.id === activeConversation.id && privateRetry.body === body
-      ? privateRetry.requestId : crypto.randomUUID();
+      ? privateRetry.requestId : ui.uuid();
    if (publishConversation("send", activeConversation.id, { requestId, text: body })) {
       const timer = setTimeout(() => {
          clearPrivateSend();
-         privateError.textContent = "Send unconfirmed. Your draft is still here.";
+         setConversationFeedback(privateError, "conversation.sendUnconfirmed");
          updatePrivateControls();
       }, 8000);
+      if (document.activeElement === privateSend) {
+         privateText.focus();
+      }
       pendingPrivateSend = timer;
       privateRetry = { requestId, body, id: activeConversation.id };
-      privateError.textContent = "";
+      setConversationFeedback(privateError, "");
       updatePrivateControls();
    }
 });
@@ -131,19 +149,26 @@ function writeConversationStorage(key, value) {
 }
 
 async function tabCredentials() {
-   let key = readConversationStorage(conversationKeyName) || crypto.randomUUID();
-   let tabId = readConversationStorage(tabIdName) || crypto.randomUUID();
+   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+   let key = readConversationStorage(conversationKeyName);
+   let tabId = readConversationStorage(tabIdName);
    const navigationType = performance.getEntriesByType("navigation")[0]?.type;
    const copiedFromOpener = window.opener && navigationType !== "reload" && navigationType !== "back_forward";
    // An opener can copy sessionStorage even if the original document has released its lock.
-   if (copiedFromOpener || await reserveConversationCredential(key) === false) {
-      key = crypto.randomUUID();
-      tabId = crypto.randomUUID();
+   if (!uuid.test(key) || copiedFromOpener || await reserveConversationCredential(key) === false) {
+      key = ui.uuid();
+      tabId = ui.uuid();
       await reserveConversationCredential(key);
       writeConversationStorage(lastConversationName, null);
+   } else if (!uuid.test(tabId)) {
+      // The Conversation key still identifies the Participant on the server.
+      tabId = ui.uuid();
    }
+   // The new tab now owns its credentials. Later navigations in it must resume them.
+   window.opener = null;
    writeConversationStorage(conversationKeyName, key);
    writeConversationStorage(tabIdName, tabId);
+   ui.restore(key, tabId);
    return { "conversation-key": key, "tab-id": tabId };
 }
 
@@ -171,6 +196,11 @@ function reserveConversationCredential(key) {
 function showChatView(usePrivateView) {
    roomView.hidden = usePrivateView;
    privateView.hidden = !usePrivateView;
+   if (typeof foolMotion !== "undefined") {
+      foolMotion.cancel();
+      renderFoolView();
+   }
+   ui.labelsChanged();
    roomViewButton.setAttribute("aria-pressed", String(!usePrivateView));
    privateViewButton.setAttribute("aria-pressed", String(usePrivateView));
    if (usePrivateView) {
@@ -206,28 +236,29 @@ function publishConversation(action, id, fields = {}) {
       });
       return true;
    } catch {
-      privateError.textContent = "The connection was interrupted. Try again after reconnecting.";
+      setConversationFeedback(privateError, "conversation.interrupted");
       return false;
    }
 }
 
-function requestConversationSync(message = "Connecting to Conversations…") {
+function requestConversationSync(message = "conversation.connecting") {
    clearTimeout(syncTimer);
-   privateStatus.textContent = message;
+   setConversationFeedback(privateStatus, message);
    if (client.connected) {
       publishConversation("sync", activeConversation?.id ?? readConversationStorage(lastConversationName));
-      syncTimer = setTimeout(() => requestConversationSync("Still connecting to Conversations…"), 8000);
+      syncTimer = setTimeout(() => requestConversationSync("conversation.stillConnecting"), 8000);
    }
 }
 
 function disconnectConversationView() {
    privateReady = false;
+   disconnectFoolView();
    exitPending = false;
    clearTimeout(syncTimer);
    clearTimeout(exitTimer);
    clearPrivateSend();
-   privateStatus.textContent = "Reconnecting…";
-   privateMessages.replaceChildren();
+   setConversationFeedback(privateStatus, "conversation.reconnecting");
+   clearMessageList(privateMessages);
    privateEmpty.hidden = true;
    seenLines.clear();
    clearConversationRoster();
@@ -236,7 +267,7 @@ function disconnectConversationView() {
    updatePrivateControls();
 }
 
-function handleConversationEvent({ type, id, data, incomingMessage, participantId }) {
+function handleConversationEvent({ type, id, data, incomingMessage, participantId, code, russianWording }) {
    switch (type) {
       case "conversation-synced":
          clearTimeout(syncTimer);
@@ -250,13 +281,16 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
             }
          }
          privateReady = true;
-         privateStatus.textContent = "";
+         setConversationFeedback(privateStatus, "");
          renderInvitations();
          renderEndNotices();
          updatePrivateControls();
          break;
       case "conversation-roster":
          if (!roomSwitchPending && id === selectedRoom) {
+            for (const guest of data) {
+               ui.setWording(guest.id, guest.russianWording);
+            }
             renderConversationRoster(data);
          }
          break;
@@ -267,11 +301,12 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
          if (incoming && roomId === selectedRoom && !roomView.hidden && !invitations.has(id)) {
             toastInvitationId = id;
          }
+         ui.setWording(data.id, data.russianWording);
          const invitation = { participantId: data.id, label: data.label, incoming, roomId };
          invitations.set(id, invitation);
          if (isInvitationVisible(invitation)) {
             announceInvitation(id, invitation);
-            privateError.textContent = "";
+            setConversationFeedback(privateError, "");
          }
          renderInvitations();
          break;
@@ -283,7 +318,7 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
                toastInvitationId = undefined;
             }
             if (data && isInvitationVisible(invitation)) {
-               announce(data);
+               announce(() => ui.error(code, data));
             } else if (announcedInvitationId === id) {
                announce("");
             }
@@ -292,11 +327,14 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
          break;
       }
       case "conversation-open":
-         openPrivateConversation(id, data, participantId);
+         openPrivateConversation(id, data, participantId, russianWording);
          break;
       case "conversation-message":
          if (activeConversation?.id === id && !seenLines.has(data.id)) {
             seenLines.add(data.id);
+            if (data.russianWording !== undefined) {
+               ui.setWording(data.participantId, data.russianWording);
+            }
             renderMessage(data, privateMessages, privateScroll, privateEmpty);
             if (incomingMessage && !isChatViewVisible(privateView)) {
                setPrivateUnread(true);
@@ -313,14 +351,17 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
             }
             privateRetry = undefined;
             clearPrivateSend();
+            if (conversationFeedback.get(privateError) === "conversation.sendUnconfirmed") {
+               setConversationFeedback(privateError, "");
+            }
             updatePrivateControls();
          }
          break;
       case "conversation-ended": {
          clearPrivateConversation(id);
          const message = data.automatic
-            ? "Conversation ended after both guests were disconnected for 24 hours."
-            : "Conversation ended. Its messages were deleted.";
+            ? "conversation.expired"
+            : "conversation.ended";
          forgetConversation(id, !data.acknowledge);
          recordEndNotice(id, { message, acknowledge: data.acknowledge, expiresAt: data.expiresAt });
          break;
@@ -328,7 +369,7 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
       case "conversation-unavailable":
          clearPrivateConversation(id);
          forgetConversation(id, true);
-         recordEndNotice(id, { message: "That Conversation is unavailable." });
+         recordEndNotice(id, { message: "conversation.unavailable" });
          break;
       case "conversation-dismissed":
          endNotices.delete(id);
@@ -343,28 +384,36 @@ function handleConversationEvent({ type, id, data, incomingMessage, participantI
          setPrivateUnread(false);
          privateText.value = "";
          privateRetry = undefined;
-         privateStatus.textContent = "This Conversation is connected in another tab.";
+         setConversationFeedback(privateStatus, "conversation.replaced");
          break;
       case "conversation-error":
-         exitPending = false;
-         clearTimeout(exitTimer);
+         // A second Accept can be rejected after the first has already opened the Conversation.
+         if (code === "invitationUnavailable" && activeConversation && !invitations.has(id)) {
+            break;
+         }
          if (id === activeConversation?.id) {
+            exitPending = false;
+            clearTimeout(exitTimer);
             clearPrivateSend();
          }
-         privateError.textContent = data;
+         setConversationFeedback(privateError, () => ui.error(code, data));
          updatePrivateControls();
          break;
    }
 }
 
-function openPrivateConversation(id, label, participantId) {
+function openPrivateConversation(id, label, participantId, russianWording) {
    const fresh = activeConversation?.id !== id;
-   activeConversation = { id, participantId };
+   activeConversation = { id, participantId, label };
+   ui.setWording(participantId, russianWording);
+   ui.labelsChanged();
+   renderFoolView();
    exitPending = false;
    clearTimeout(exitTimer);
    writeConversationStorage(lastConversationName, id);
-   privateTitle.textContent = `Conversation with ${label}`;
-   privateError.textContent = "";
+   renderPrivateTitle();
+   renderEndNotices();
+   setConversationFeedback(privateError, "");
    if (fresh) {
       setPrivateUnread(unreadBeforeOpen === id);
       unreadBeforeOpen = undefined;
@@ -372,7 +421,7 @@ function openPrivateConversation(id, label, participantId) {
       clearPrivateSend();
       privateRetry = undefined;
    }
-   privateMessages.replaceChildren();
+   clearMessageList(privateMessages);
    seenLines.clear();
    privateEmpty.hidden = false;
    updatePrivateControls();
@@ -386,21 +435,25 @@ function clearPrivateConversation(id) {
    if (activeConversation?.id !== id) {
       return;
    }
-   const wasComposing = privateComposer.contains(document.activeElement) || document.activeElement === privateExit;
+   const losingFocus = privateComposer.contains(document.activeElement) || document.activeElement === privateExit
+      || foolPanel.contains(document.activeElement);
    activeConversation = undefined;
+   ui.labelsChanged();
+   clearFoolView();
    setPrivateUnread(false);
    exitPending = false;
    clearTimeout(exitTimer);
-   privateTitle.textContent = "Conversation";
-   privateMessages.replaceChildren();
+   renderPrivateTitle();
+   renderEndNotices();
+   clearMessageList(privateMessages);
    privateEmpty.hidden = true;
    privateText.value = "";
-   privateError.textContent = "";
+   setConversationFeedback(privateError, "");
    clearPrivateSend();
    privateRetry = undefined;
    seenLines.clear();
    updatePrivateControls();
-   if (wasComposing) {
+   if (losingFocus) {
       privateViewButton.focus();
    }
 }
@@ -417,6 +470,7 @@ function clearPrivateSend() {
 }
 
 function updatePrivateControls() {
+   updateFoolControls();
    privateLobby.hidden = Boolean(activeConversation);
    privateComposeArea.hidden = !activeConversation;
    privateExit.hidden = !activeConversation;
@@ -429,7 +483,29 @@ function clearConversationRoster() {
    renderConversationRoster([]);
 }
 
+function getConversationLabels() {
+   if (privateView.hidden) {
+      const toast = invitations.get(toastInvitationId);
+      return isInvitationVisible(toast) ? [toast.label] : [];
+   }
+   const labels = activeConversation ? [activeConversation.label] : roster.map(guest => guest.label);
+   for (const invitation of invitations.values()) {
+      if (isInvitationVisible(invitation)) {
+         labels.push(invitation.label);
+      }
+   }
+   return labels;
+}
+
+function renderPrivateTitle() {
+   privateTitle.textContent = activeConversation
+      ? ui.t("conversation.with", { name: ui.name(activeConversation.label) })
+      : ui.t("conversation.title");
+}
+
 function renderConversationRoster(guests) {
+   roster = guests;
+   ui.labelsChanged();
    const focus = guestList.contains(document.activeElement) ? document.activeElement.dataset.guestId : null;
    guestList.replaceChildren();
    noGuests.hidden = guests.length > 0;
@@ -437,42 +513,38 @@ function renderConversationRoster(guests) {
       const item = document.createElement("li");
       item.className = "conversation-card";
       const label = document.createElement("span");
-      label.textContent = guest.label;
-      const invite = conversationButton("Invite", () => publishConversation("invite", guest.id),
-         `Invite ${guest.label}`);
+      label.textContent = ui.name(guest.label);
+      const invite = conversationButton(ui.t("conversation.invite"), () => publishConversation("invite", guest.id),
+         ui.t("conversation.inviteGuest", { name: label.textContent }));
       invite.dataset.guestId = guest.id;
       item.append(label, invite);
       guestList.append(item);
-      if (guest.id === focus) {
-         invite.focus();
-      }
+   }
+   if (focus) {
+      const replacement = [...guestList.querySelectorAll("button")].find(button => button.dataset.guestId === focus);
+      (replacement ?? privateTitle).focus({ preventScroll: true });
    }
 }
 
 function updateConversationParticipantLabel(participantId, label) {
    if (activeConversation?.participantId === participantId) {
-      privateTitle.textContent = `Conversation with ${label}`;
+      activeConversation.label = label;
+      renderPrivateTitle();
+      renderFoolView();
    }
-   for (const item of guestList.children) {
-      const invite = item.querySelector("button");
-      if (invite.dataset.guestId === participantId) {
-         item.firstElementChild.textContent = label;
-         invite.setAttribute("aria-label", `Invite ${label}`);
-      }
+   const guest = roster.find(guest => guest.id === participantId);
+   if (guest && guest.label !== label) {
+      guest.label = label;
+      renderConversationRoster(roster);
    }
-   let invitationChanged = false;
-   for (const [id, invitation] of invitations) {
+   for (const invitation of invitations.values()) {
       if (invitation.participantId === participantId && invitation.label !== label) {
          invitation.label = label;
-         invitationChanged = true;
-         if (announcedInvitationId === id && isInvitationVisible(invitation)) {
-            announceInvitation(id, invitation);
-         }
+         renderInvitations();
+         renderConversationFeedback(announcement);
       }
    }
-   if (invitationChanged) {
-      renderInvitations();
-   }
+   ui.labelsChanged();
 }
 
 function clearInvitations() {
@@ -501,17 +573,32 @@ function showInvitationsForJoinedRoom() {
 }
 
 function announceInvitation(id, invitation) {
-   announce(invitation.incoming ? `${invitation.label} invited you to a Conversation.` : "Invitation sent.", id);
+   announce(invitation.incoming
+      ? () => ui.t("conversation.received", { name: ui.name(invitation.label) })
+      : "conversation.sent", id);
 }
 
 function announce(text, invitationId) {
    announcedInvitationId = invitationId;
-   if (announcement.textContent !== text) {
-      announcement.textContent = text;
+   announcedEndNoticeId = undefined;
+   setConversationFeedback(announcement, text);
+}
+
+function setConversationFeedback(element, message) {
+   conversationFeedback.set(element, message);
+   renderConversationFeedback(element);
+}
+
+function renderConversationFeedback(element) {
+   const message = conversationFeedback.get(element);
+   const text = typeof message === "function" ? message() : message ? ui.t(message) : "";
+   if (element.textContent !== text) {
+      element.textContent = text;
    }
 }
 
 function renderInvitations() {
+   ui.labelsChanged();
    const focusedCard = document.activeElement?.closest("[data-invitation]");
    const rendered = new Set();
    for (const card of [...invitationList.children]) {
@@ -535,8 +622,8 @@ function renderInvitations() {
       if (invitation.incoming) {
          card.tabIndex = -1;
          card.setAttribute("role", "group");
-         card.append(conversationButton("Accept", () => publishConversation("accept", id)),
-            conversationButton("Decline", () => publishConversation("decline", id)));
+         card.append(conversationButton(ui.t("conversation.accept"), () => publishConversation("accept", id)),
+            conversationButton(ui.t("conversation.decline"), () => publishConversation("decline", id)));
       }
       updateInvitationCard(card, invitation);
       invitationList.append(card);
@@ -549,17 +636,16 @@ function renderInvitations() {
 }
 
 function updateInvitationCard(card, invitation) {
-   const label = invitation.label;
-   const text = invitation.incoming ? `${label} invited you.` : `Invitation sent to ${label}.`;
-   if (card.firstElementChild.textContent === text) {
-      return;
-   }
+   const name = ui.name(invitation.label);
+   const text = ui.t(invitation.incoming ? "conversation.invitedYou" : "conversation.sentTo", { name });
    card.firstElementChild.textContent = text;
    if (invitation.incoming) {
       const [accept, decline] = card.querySelectorAll("button");
       card.setAttribute("aria-label", text);
-      accept.setAttribute("aria-label", `Accept Invitation from ${label}`);
-      decline.setAttribute("aria-label", `Decline Invitation from ${label}`);
+      accept.textContent = ui.t("conversation.accept");
+      decline.textContent = ui.t("conversation.decline");
+      accept.setAttribute("aria-label", ui.t("conversation.acceptFrom", { name }));
+      decline.setAttribute("aria-label", ui.t("conversation.declineFrom", { name }));
    }
 }
 
@@ -568,7 +654,8 @@ function renderInvitationToast() {
    const visible = isInvitationVisible(invitation);
    const restoreFocus = !visible && invitationToast.contains(document.activeElement);
    invitationToast.hidden = !visible;
-   invitationToastTitle.textContent = visible ? `${invitation.label} invited you` : "";
+   ui.labelsChanged();
+   invitationToastTitle.textContent = visible ? ui.t("conversation.toast", { name: ui.name(invitation.label) }) : "";
    if (restoreFocus) {
       privateViewButton.focus();
    }
@@ -577,10 +664,16 @@ function renderInvitationToast() {
 function recordEndNotice(id, notice) {
    if ((notice.expiresAt === undefined || notice.expiresAt > Date.now())
        && endNotices.get(id)?.message !== notice.message) {
-      announce(notice.message);
+      announce(() => endNoticeText(id, notice));
+      announcedEndNoticeId = id;
    }
    endNotices.set(id, notice);
    renderEndNotices();
+}
+
+function endNoticeText(id, notice) {
+   const historical = activeConversation && activeConversation.id !== id;
+   return ui.t(historical ? notice.message.replace("conversation.", "conversation.previous.") : notice.message);
 }
 
 function refreshExpiredEndNotices() {
@@ -606,7 +699,7 @@ function renderEndNotices() {
       }
       const previous = rendered.get(id);
       let card = previous;
-      if (!card || card.firstChild.textContent !== notice.message
+      if (!card || card.firstChild.textContent !== endNoticeText(id, notice)
           || card.hasAttribute("data-end-notice") !== Boolean(notice.acknowledge)) {
          card = createEndNoticeCard(id, notice);
          if (previous) {
@@ -624,6 +717,11 @@ function renderEndNotices() {
          }
       }
       nextExpiry = Math.min(nextExpiry, notice.expiresAt ?? Infinity);
+   }
+   if (announcedEndNoticeId !== undefined && !endNotices.has(announcedEndNoticeId)) {
+      announce("");
+   } else if (announcedEndNoticeId !== undefined) {
+      renderConversationFeedback(announcement);
    }
    for (const card of rendered.values()) {
       card.remove();
@@ -647,27 +745,29 @@ function createEndNoticeCard(id, notice) {
    const card = document.createElement("div");
    card.className = "conversation-card";
    card.dataset.noticeId = id;
-   card.append(notice.message);
+   const message = endNoticeText(id, notice);
+   card.append(message);
    if (notice.acknowledge) {
       card.dataset.endNotice = id;
       card.tabIndex = -1;
       card.setAttribute("role", "group");
-      card.setAttribute("aria-label", notice.message);
-      card.append(conversationButton("Dismiss notice", () => publishConversation("dismiss", id)));
+      card.setAttribute("aria-label", message);
+      card.append(conversationButton(ui.t("conversation.dismiss"), () => publishConversation("dismiss", id)));
    }
    return card;
 }
 
 function updateConversationBadge() {
    const incoming = [...invitations.values()].filter(invitation => invitation.incoming && isInvitationVisible(invitation)).length;
-   const label = ["Conversation"];
+   const label = [ui.t("conversation.title")];
    invitationCount.textContent = incoming;
    invitationCount.hidden = incoming === 0;
    if (incoming) {
-      label.push(`${incoming} pending ${incoming === 1 ? "Invitation" : "Invitations"}`);
+      const form = new Intl.PluralRules(ui.lang).select(incoming);
+      label.push(ui.t(`conversation.pending.${form}`, { count: incoming }));
    }
    if (!privateUnreadDot.hidden) {
-      label.push("unread Conversation messages");
+      label.push(ui.t("conversation.unread"));
    }
    privateViewButton.setAttribute("aria-label", label.join(", "));
 }
@@ -681,3 +781,16 @@ function conversationButton(label, action, accessibleLabel = label) {
    button.addEventListener("click", action);
    return button;
 }
+
+function renderConversationLanguage() {
+   renderPrivateTitle();
+   renderConversationRoster(roster);
+   renderInvitations();
+   renderEndNotices();
+   for (const element of conversationFeedback.keys()) {
+      renderConversationFeedback(element);
+   }
+}
+
+document.addEventListener("languagechange", renderConversationLanguage);
+document.addEventListener("identitychange", renderConversationLanguage);

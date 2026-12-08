@@ -147,6 +147,44 @@ class SessionNamesTest
       }
    }
 
+   @Test
+   void reservesNumberedRussianNamesForNewClaimsAndHonorsExistingChoices() throws Exception
+   {
+      String database = directory.resolve("russian-names.sqlite").toString();
+      var clock = new TestClock();
+      try (var store = new ConversationStore(database))
+      {
+         var names = new SessionNames(store, clock);
+         names.connect("legacy", null);
+         store.transaction(() -> store.execute("""
+            UPDATE session_names SET chosen_label = 'Гость 7', canonical_label = 'гость 7'
+            WHERE participant_id = 'legacy'
+            """));
+         names.disconnect("legacy");
+         names.cleanUp();
+      }
+      try (var store = new ConversationStore(database))
+      {
+         var names = new SessionNames(store, clock);
+         var legacy = names.connect("legacy", null).participant();
+         assertThat(legacy.label()).isEqualTo("Гость 7");
+         assertThat(legacy.canChangeName()).isFalse();
+         names.connect("newcomer", null);
+         assertThat(names.rename("newcomer", " ГоСтЬ 42 ").message()).contains("reserved");
+         assertThat(names.rename("newcomer", "Гос\u034Fть 7").feedback()).isEqualTo(ChatFeedback.nameRussianReserved);
+         assertThat(names.rename("newcomer", "Гость \u200D7").feedback()).isEqualTo(ChatFeedback.nameRussianReserved);
+         assertThat(names.rename("newcomer", "Гостья").message()).isNull();
+
+         names.disconnect("legacy");
+         names.cleanUp();
+         clock.advance(Duration.ofHours(24));
+         var renewed = names.connect("legacy", null).participant();
+         assertThat(renewed.label()).isEqualTo(legacy.assignedLabel());
+         assertThat(renewed.canChangeName()).isTrue();
+         assertThat(names.rename("legacy", "Гость 7").message()).contains("reserved");
+      }
+   }
+
    /** Checks that migration preserves assigned Guest labels for existing Conversation members. */
    @Test
    void preservesAssignedNamesFromExistingConversationsOnUpgrade() throws Exception
@@ -165,6 +203,186 @@ class SessionNamesTest
          var bob = names.connect(SessionNames.participantId("bob"), "bob").participant();
          assertThat(alice.label()).isEqualTo("Guest 12");
          assertThat(bob.label()).isEqualTo("Guest 3");
+      }
+   }
+
+   @Test
+   void changesWordingIndependentlyAndRejectsCombinedChangesAtomically() throws Exception
+   {
+      try (var store = new ConversationStore(":memory:"))
+      {
+         var names = new SessionNames(store, new TestClock());
+         assertThat(names.connect("alice", null).participant().russianWording()).isEqualTo("neutral");
+         assertThat(names.wording("alice", "feminine").participant().canChangeName()).isTrue();
+         assertThat(names.rename("alice", "Maya", "unknown").feedback()).isEqualTo(ChatFeedback.invalidPayload);
+         assertThat(names.labels(List.of("alice")).getFirst()).satisfies(participant -> {
+            assertThat(participant.canChangeName()).isTrue();
+            assertThat(participant.russianWording()).isEqualTo("feminine");
+         });
+         assertThat(names.rename("alice", "Guest 2", "masculine").feedback()).isEqualTo(ChatFeedback.nameGuestReserved);
+         assertThat(names.labels(List.of("alice")).getFirst().russianWording()).isEqualTo("feminine");
+         assertThat(names.rename("alice", "Maya").participant().russianWording()).isEqualTo("feminine");
+         assertThat(names.rename("alice", "Another", "masculine").feedback()).isEqualTo(ChatFeedback.nameLocked);
+         assertThat(names.wording("alice", "neutral").participant()).satisfies(participant -> {
+            assertThat(participant.label()).isEqualTo("Maya");
+            assertThat(participant.canChangeName()).isFalse();
+            assertThat(participant.russianWording()).isEqualTo("neutral");
+         });
+         for (String invalid : new String[] {null, "", "Feminine", " feminine", "other"})
+         {
+            assertThat(names.wording("alice", invalid).feedback()).isEqualTo(ChatFeedback.invalidPayload);
+         }
+         names.connect("bob", null);
+         assertThat(names.rename("bob", "Саша", "masculine").participant().russianWording()).isEqualTo("masculine");
+      }
+   }
+
+   @Test
+   void restoresWordingAndExpiresUnnamedPreferencesAtTheExactDeadline() throws Exception
+   {
+      String database = directory.resolve("wording.sqlite").toString();
+      var clock = new TestClock();
+      try (var store = new ConversationStore(database))
+      {
+         var names = new SessionNames(store, clock);
+         names.connect("named", null);
+         names.connect("unnamed", null);
+         names.rename("named", "Maya", "feminine");
+         names.wording("unnamed", "masculine");
+         names.cleanUp();
+      }
+      clock.advance(Duration.ofHours(23));
+      try (var store = new ConversationStore(database))
+      {
+         var names = new SessionNames(store, clock);
+         assertThat(names.labels(List.of("named")).getFirst().russianWording()).isEqualTo("feminine");
+         assertThat(names.labels(List.of("unnamed")).getFirst().russianWording()).isEqualTo("masculine");
+         clock.advance(Duration.ofHours(1));
+         assertThat(names.labels(List.of("named", "unnamed")))
+            .allSatisfy(participant -> assertThat(participant.russianWording()).isEqualTo("neutral"));
+         assertThat(names.cleanUp()).extracting(SessionNames.Participant::id).containsExactlyInAnyOrder("named", "unnamed");
+         assertThat(names.connect("unnamed", null).participant().russianWording()).isEqualTo("neutral");
+         assertThat(names.connect("named", null).participant().canChangeName()).isTrue();
+         assertThat(names.connect("fresh", null).participant().russianWording()).isEqualTo("neutral");
+      }
+   }
+
+   @Test
+   void migratesExistingSessionRowsToNeutralWithoutLosingTheirNameLock() throws Exception
+   {
+      try (var store = new ConversationStore(":memory:"))
+      {
+         store.transaction(() -> {
+            store.execute("""
+               CREATE TABLE session_names (
+                  guest_number INTEGER PRIMARY KEY, participant_id TEXT NOT NULL UNIQUE, conversation_key TEXT,
+                  chosen_label TEXT, canonical_label TEXT UNIQUE, offline_since INTEGER
+               )
+               """);
+            store.execute("""
+               INSERT INTO session_names (participant_id, chosen_label, canonical_label)
+               VALUES ('legacy', 'Maya', 'maya')
+               """);
+            return null;
+         });
+         var names = new SessionNames(store, new TestClock());
+         var participant = names.connect("legacy", null).participant();
+         assertThat(participant.label()).isEqualTo("Maya");
+         assertThat(participant.canChangeName()).isFalse();
+         assertThat(participant.russianWording()).isEqualTo("neutral");
+      }
+   }
+
+   @Test
+   void rollsBackCombinedNameAndWordingWhenStorageFails() throws Exception
+   {
+      try (var store = new ConversationStore(":memory:"))
+      {
+         var names = new SessionNames(store, new TestClock());
+         names.connect("alice", null);
+         store.transaction(() -> store.execute("""
+            CREATE TRIGGER fail_wording BEFORE UPDATE OF russian_wording ON session_names
+            BEGIN SELECT RAISE(ABORT, 'forced wording failure'); END
+            """));
+         assertThatThrownBy(() -> names.rename("alice", "Maya", "feminine"))
+            .isInstanceOf(IllegalStateException.class);
+         assertThat(names.labels(List.of("alice")).getFirst()).satisfies(participant -> {
+            assertThat(participant.canChangeName()).isTrue();
+            assertThat(participant.russianWording()).isEqualTo("neutral");
+         });
+      }
+   }
+
+   /** Checks that an upgraded database is safe to reopen repeatedly without resetting a saved form. */
+   @Test
+   void preservesMigratedPreferenceAcrossRepeatedRestarts() throws Exception
+   {
+      String database = directory.resolve("repeated-wording-migration.sqlite").toString();
+      var clock = new TestClock();
+      try (var store = new ConversationStore(database))
+      {
+         store.transaction(() -> {
+            store.execute("""
+               CREATE TABLE session_names (
+                  guest_number INTEGER PRIMARY KEY, participant_id TEXT NOT NULL UNIQUE, conversation_key TEXT,
+                  chosen_label TEXT, canonical_label TEXT UNIQUE, offline_since INTEGER
+               )
+               """);
+            store.execute("""
+               INSERT INTO session_names (participant_id, chosen_label, canonical_label)
+               VALUES ('legacy', 'Саша', 'саша')
+               """);
+            return null;
+         });
+         var names = new SessionNames(store, clock);
+         assertThat(names.connect("legacy", null).participant().russianWording()).isEqualTo("neutral");
+         assertThat(names.wording("legacy", "feminine").feedback()).isNull();
+         names.cleanUp();
+      }
+      for (int restart = 0; restart < 2; restart++)
+      {
+         clock.advance(Duration.ofHours(1));
+         try (var store = new ConversationStore(database))
+         {
+            var names = new SessionNames(store, clock);
+            assertThat(names.connect("legacy", null).participant()).satisfies(participant -> {
+               assertThat(participant.label()).isEqualTo("Саша");
+               assertThat(participant.canChangeName()).isFalse();
+               assertThat(participant.russianWording()).isEqualTo("feminine");
+            });
+            assertThat(store.transaction(() -> store.query("PRAGMA table_info(session_names)",
+               row -> row.getString("name")))).filteredOn("russian_wording"::equals).hasSize(1);
+            names.cleanUp();
+         }
+      }
+   }
+
+   /** Checks that the offline timeout never expires preferences while their Sessions stay connected. */
+   @Test
+   void keepsNamedAndUnnamedWordingWhileOnlineBeyondTheOfflineLimit() throws Exception
+   {
+      try (var store = new ConversationStore(":memory:"))
+      {
+         var clock = new TestClock();
+         var names = new SessionNames(store, clock);
+         names.connect("named", null);
+         names.connect("unnamed", null);
+         names.rename("named", "Maya", "feminine");
+         names.wording("unnamed", "masculine");
+         clock.advance(Duration.ofDays(3));
+         assertThat(names.cleanUp()).isEmpty();
+         assertThat(names.labels(List.of("named", "unnamed")))
+            .extracting(SessionNames.Participant::russianWording).containsExactlyInAnyOrder("feminine", "masculine");
+         assertThat(names.labels(List.of("named")).getFirst().canChangeName()).isFalse();
+         assertThat(names.labels(List.of("unnamed")).getFirst().canChangeName()).isTrue();
+
+         names.disconnect("unnamed");
+         names.cleanUp();
+         clock.advance(Duration.ofHours(23));
+         assertThat(names.connect("unnamed", null).participant().russianWording()).isEqualTo("masculine");
+         clock.advance(Duration.ofDays(2));
+         assertThat(names.cleanUp()).isEmpty();
+         assertThat(names.labels(List.of("unnamed")).getFirst().russianWording()).isEqualTo("masculine");
       }
    }
 

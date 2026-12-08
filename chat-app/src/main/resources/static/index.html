@@ -7,40 +7,54 @@
    <title>Local Chat</title>
    <link rel="stylesheet" href="/chat.css">
    <script defer src="/webjars/stomp__stompjs/7.3.0/bundles/stomp.umd.min.js"></script>
-   <script defer src="/conversation.js"></script>
-   <script defer src="/chat.js"></script>
+   <script defer src="/ui.js?v=lan-uuid-1"></script>
+   <script defer src="/shell-text.js"></script>
+   <script defer src="/errors-text.js"></script>
+   <script defer src="/conversation-text.js"></script>
+   <script defer src="/fool-text.js"></script>
+   <script defer src="/conversation.js?v=lan-uuid-1"></script>
+   <script defer src="/fool.js?v=lan-uuid-1"></script>
+   <script defer src="/fool-motion.js"></script>
+   <script defer src="/chat.js?v=lan-uuid-1"></script>
 </head>
 <body>
    <main class="chat chat--reading">
       <header class="sidebar">
-         <h1>Local Chat</h1>
-         <nav aria-label="Rooms">
-            <h2>Rooms</h2>
+         <div class="brand">
+            <h1>Local Chat</h1>
+            <select disabled class="interface-language" data-aria-label="language" aria-label="Interface language">
+               <option value="en" lang="en">English</option>
+               <option value="ru" lang="ru">Русский</option>
+            </select>
+         </div>
+         <nav data-aria-label="rooms" aria-label="Rooms">
+            <h2 data-text="rooms">Rooms</h2>
             <ul id="rooms"></ul>
          </nav>
          <div class="identity" id="identity" hidden>
             <span class="identity-icon" id="identity-icon" aria-hidden="true"></span>
             <strong id="guest" tabindex="-1"></strong>
-            <button class="change-name" id="change-name" type="button" aria-haspopup="dialog" hidden>Change name</button>
+            <button class="change-name" id="change-wording" type="button" aria-haspopup="dialog" hidden data-text="wordingProfile">Russian wording</button>
+            <button class="change-name" id="change-name" type="button" aria-haspopup="dialog" hidden data-text="rename">Change name</button>
          </div>
       </header>
       <div class="workspace">
-         <nav class="views" aria-label="Chat views">
+         <nav class="views" data-aria-label="views" aria-label="Chat views">
             <button type="button" id="room-view-button" aria-pressed="true" aria-controls="room-view">
-               Room<span class="signal" id="room-unread" aria-hidden="true" hidden></span>
+               <span data-text="roomTab">Room</span><span class="signal" id="room-unread" aria-hidden="true" hidden></span>
             </button>
             <button type="button" id="conversation-view-button" aria-pressed="false"
                aria-controls="conversation-view">
-               Conversation<span class="signal signal-invite signal-count" id="invitation-count" aria-hidden="true" hidden></span><span
+               <span data-text="privateTab">Conversation</span><span class="signal signal-invite signal-count" id="invitation-count" aria-hidden="true" hidden></span><span
                   class="signal signal-private" id="conversation-unread" aria-hidden="true" hidden></span>
             </button>
             <button type="button" id="conversation-end-indicator"
-               aria-controls="conversation-view" hidden>End notice</button>
+               aria-controls="conversation-view" hidden data-text="endNotice">End notice</button>
          </nav>
          <section class="conversation" id="room-view" aria-labelledby="room-name">
             <header class="conversation-header">
                <div class="reading-column reading-header">
-                  <h2 id="room-name">Chat</h2>
+                  <h2 id="room-name" data-text="chatHeading">Chat</h2>
                   <p class="status" id="status" role="status">Connecting</p>
                </div>
             </header>
@@ -48,16 +62,16 @@
                <span class="invitation-toast-mark" aria-hidden="true"><span class="signal signal-invite"></span></span>
                <div class="invitation-toast-copy">
                   <strong id="invitation-toast-title"></strong>
-                  <p>Private conversation</p>
+                  <p data-text="private">Private conversation</p>
                </div>
                <button type="button" class="secondary" id="invitation-toast-review"
-                  aria-controls="conversation-view">Review</button>
+                  aria-controls="conversation-view" data-text="review">Review</button>
                <button type="button" id="invitation-toast-dismiss"
-                  aria-label="Dismiss invitation alert">×</button>
+                  data-aria-label="dismissAlert" aria-label="Dismiss invitation alert">×</button>
             </section>
-            <div class="transcript" id="transcript" tabindex="0" role="log" aria-label="Messages">
+            <div class="transcript" id="transcript" tabindex="0" role="log" data-aria-label="messages" aria-label="Messages">
                <div class="reading-column reading-transcript">
-                  <p id="empty" class="empty">Messages will appear here.</p>
+                  <p id="empty" class="empty" data-text="empty">Messages will appear here.</p>
                   <ol id="messages"></ol>
                </div>
             </div>
@@ -66,10 +80,10 @@
                   <p id="error" class="error" role="alert" aria-atomic="true"></p>
                   <div id="unconfirmed" aria-live="polite"></div>
                   <form id="composer">
-                     <label for="text">Message</label>
+                     <label for="text" data-text="message">Message</label>
                      <div class="compose-row">
-                        <textarea id="text" rows="2" placeholder="Write a message"></textarea>
-                        <button id="send" class="primary" disabled>Send</button>
+                        <textarea id="text" rows="2" data-placeholder="write" placeholder="Write a message"></textarea>
+                        <button id="send" class="primary" disabled data-text="send">Send</button>
                      </div>
                   </form>
                </div>
@@ -79,30 +93,47 @@
             <header class="conversation-header">
                <div class="reading-column reading-header">
                   <h2 id="private-title" tabindex="-1">Conversation</h2>
-                  <button type="button" id="conversation-exit" class="secondary exit" hidden>Exit</button>
+                  <button type="button" id="conversation-exit" class="secondary exit" hidden data-text="exit">Exit</button>
                </div>
             </header>
+            <section id="fool-panel" aria-labelledby="fool-heading" hidden>
+               <div class="fool-sheet">
+                  <div class="fool-heading-row">
+                     <h3 id="fool-heading" tabindex="-1" data-text="game">Fool</h3>
+                     <button type="button" class="secondary" id="fool-toggle" aria-controls="fool-board"
+                        aria-expanded="true" hidden>Hide table</button>
+                  </div>
+                  <p id="fool-status"></p>
+                  <p id="fool-announcement" class="visually-hidden" role="status" aria-atomic="true"></p>
+                  <div id="fool-players" hidden></div>
+                  <fieldset id="fool-controls" data-aria-label="gameControls" aria-label="Fool game controls">
+                     <div id="fool-board" hidden></div>
+                     <div id="fool-actions"></div>
+                  </fieldset>
+                  <p id="fool-feedback" class="error" role="alert"></p>
+               </div>
+            </section>
             <div class="transcript" id="private-transcript" tabindex="0">
                <div class="reading-column reading-transcript">
                   <p id="conversation-status" class="empty" role="status"></p>
                   <p id="conversation-error" class="error" role="alert" aria-atomic="true"></p>
-                  <div id="conversation-notices" role="group" aria-label="End notices"></div>
-                  <div id="conversation-invitations" role="group" aria-label="Invitations"></div>
+                  <div id="conversation-notices" role="group" data-aria-label="endNotices" aria-label="End notices"></div>
+                  <div id="conversation-invitations" role="group" data-aria-label="invitations" aria-label="Invitations"></div>
                   <div id="conversation-lobby">
-                     <h3>Guests in this room</h3>
-                     <p class="empty" id="conversation-no-guests">No other guests are online in this room.</p>
+                     <h3 data-text="guests">Guests in this room</h3>
+                     <p class="empty" id="conversation-no-guests" data-text="alone">No other guests are online in this room.</p>
                      <ul id="conversation-guests" class="conversation-items"></ul>
                   </div>
-                  <ol id="private-messages" class="conversation-items" role="log" aria-label="Conversation messages"></ol>
-                  <p id="private-empty" class="empty" hidden>Messages will appear here.</p>
+                  <ol id="private-messages" class="conversation-items" role="log" data-aria-label="privateLog" aria-label="Conversation messages"></ol>
+                  <p id="private-empty" class="empty" hidden data-text="empty">Messages will appear here.</p>
                </div>
             </div>
             <footer class="compose-area" id="conversation-compose-area" hidden>
                <form id="conversation-composer" class="reading-column">
-                  <label for="conversation-text">Private message</label>
+                  <label for="conversation-text" data-text="privateMessage">Private message</label>
                   <div class="compose-row">
-                     <textarea id="conversation-text" rows="2" placeholder="Write a private message"></textarea>
-                     <button id="conversation-send" class="primary" disabled>Send</button>
+                     <textarea id="conversation-text" rows="2" data-placeholder="writePrivate" placeholder="Write a private message"></textarea>
+                     <button id="conversation-send" class="primary" disabled data-text="send">Send</button>
                   </div>
                </form>
             </footer>
@@ -111,16 +142,32 @@
       </div>
    </main>
    <dialog id="name-dialog" aria-labelledby="name-title">
-      <h2 id="name-title">Change display name</h2>
-      <p id="name-help">You can save a new name once per session.</p>
+      <select disabled class="interface-language" data-aria-label="language" aria-label="Interface language">
+         <option value="en" lang="en">English</option>
+         <option value="ru" lang="ru">Русский</option>
+      </select>
+      <h2 id="name-title" data-text="nameTitle">Change display name</h2>
+      <p id="name-help" data-text="nameHelp">You can save a new name once per session.</p>
       <form id="name-form">
-         <label for="display-name">Display name</label>
-         <input id="display-name" autocomplete="off" placeholder="Enter a name"
+         <div id="name-fields">
+         <label for="display-name" data-text="displayName">Display name</label>
+         <input id="display-name" autocomplete="off" data-placeholder="enterName" placeholder="Enter a name"
             aria-describedby="name-help name-error" autofocus>
+         </div>
+         <details id="russian-wording">
+            <summary data-text="wordingSummary">Russian wording</summary>
+            <p id="wording-help" data-text="wordingHelp">For messages in Russian</p>
+            <fieldset id="wording-options" aria-describedby="wording-help">
+               <legend class="visually-hidden" data-text="wordingProfile">Russian wording</legend>
+               <label class="wording-option"><input type="radio" name="russian-wording" value="masculine"><span lang="ru">Выиграл<small data-wording-example="masculine"></small></span></label>
+               <label class="wording-option"><input type="radio" name="russian-wording" value="feminine"><span lang="ru">Выиграла<small data-wording-example="feminine"></small></span></label>
+               <label class="wording-option"><input type="radio" name="russian-wording" value="neutral" checked><span lang="ru">Без указания рода<small data-wording-example="neutral"></small></span></label>
+            </fieldset>
+         </details>
          <p id="name-error" class="error" role="alert" aria-atomic="true"></p>
          <div class="name-actions">
-            <button type="button" id="cancel-name" class="secondary">Cancel</button>
-            <button type="submit" id="save-name" class="primary">Save name</button>
+            <button type="button" id="cancel-name" class="secondary" data-text="cancel">Cancel</button>
+            <button type="submit" id="save-name" class="primary" data-text="save">Save name</button>
          </div>
       </form>
    </dialog>

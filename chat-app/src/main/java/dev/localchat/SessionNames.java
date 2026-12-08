@@ -23,7 +23,8 @@ final class SessionNames
    static final long OFFLINE_LIMIT = Duration.ofHours(24).toMillis();
    private static final String VISIBLE_LABELS = """
       SELECT guest_number, participant_id, conversation_key,
-         CASE WHEN offline_since <= ? THEN NULL ELSE chosen_label END AS chosen_label
+         CASE WHEN offline_since <= ? THEN NULL ELSE chosen_label END AS chosen_label,
+         CASE WHEN offline_since <= ? THEN 'neutral' ELSE russian_wording END AS russian_wording
       FROM session_names WHERE
       """;
 
@@ -48,9 +49,14 @@ final class SessionNames
          store.execute("""
             CREATE TABLE IF NOT EXISTS session_names (
                guest_number INTEGER PRIMARY KEY, participant_id TEXT NOT NULL UNIQUE, conversation_key TEXT,
-               chosen_label TEXT, canonical_label TEXT UNIQUE, offline_since INTEGER
+               chosen_label TEXT, canonical_label TEXT UNIQUE, offline_since INTEGER,
+               russian_wording TEXT NOT NULL DEFAULT 'neutral'
             )
             """);
+         if (!store.query("PRAGMA table_info(session_names)", row -> row.getString("name")).contains("russian_wording"))
+         {
+            store.execute("ALTER TABLE session_names ADD COLUMN russian_wording TEXT NOT NULL DEFAULT 'neutral'");
+         }
          store.execute("""
             CREATE INDEX IF NOT EXISTS session_names_offline
             ON session_names (offline_since) WHERE chosen_label IS NOT NULL
@@ -155,7 +161,13 @@ final class SessionNames
    }
 
    /** Validates and reserves an available display name for an eligible online Session. */
-   synchronized Rename rename(String id, String value)
+   Rename rename(String id, String value)
+   {
+      return rename(id, value, null);
+   }
+
+   /** Reserves a name and optional wording preference atomically. Omission keeps the existing preference. */
+   synchronized Rename rename(String id, String value, String russianWording)
    {
       long now = clock.millis();
       Rename result = store.transaction(() -> {
@@ -163,48 +175,85 @@ final class SessionNames
          List<Participant> expired = expire(now);
          checkpoint(now);
          Participant participant = find(store, id);
+         if (russianWording != null && !validWording(russianWording))
+         {
+            return new Rename(participant, ChatFeedback.invalidPayload, expired);
+         }
          if (participant == null || !participant.canChangeName())
          {
-            return new Rename(participant, "You have already changed your name this Session.", expired);
+            return new Rename(participant, ChatFeedback.nameLocked, expired);
          }
          String name = value == null ? "" : ChatSessions.trimMessage(value);
          String canonical = canonicalName(name);
-         if (canonical.replaceAll("[\\p{Cf}\\u034F]", "").contains("guest"))
+         String visibleName = canonical.replaceAll("[\\p{Cf}\\u034F]", "");
+         if (visibleName.contains("guest"))
          {
-            return new Rename(participant, "A display name cannot contain Guest.", expired);
+            return new Rename(participant, ChatFeedback.nameGuestReserved, expired);
+         }
+         if (visibleName.matches("гость [0-9]+"))
+         {
+            return new Rename(participant, ChatFeedback.nameRussianReserved, expired);
          }
          if (name.isEmpty() || name.codePointCount(0, name.length()) > 24)
          {
-            return new Rename(participant, "Enter a display name between 1 and 24 characters.", expired);
+            return new Rename(participant, ChatFeedback.nameLength, expired);
          }
          if (name.codePoints().anyMatch(SessionNames::disallowedCharacter)
              || name.codePoints().noneMatch(SessionNames::visibleCharacter))
          {
-            return new Rename(participant, "Use visible text without direction overrides in your display name.", expired);
+            return new Rename(participant, ChatFeedback.nameInvisible, expired);
          }
          // Existing reservations may use the earlier, single-code-point comparison key.
          List<String> reserved = store.query("SELECT chosen_label FROM session_names WHERE chosen_label IS NOT NULL",
             row -> row.getString(1));
          if (reserved.stream().anyMatch(label -> canonical.equals(canonicalName(label))))
          {
-            return new Rename(participant, "That display name is already in use.", expired);
+            return new Rename(participant, ChatFeedback.nameTaken, expired);
          }
          // Old keys never contain NUL. Keep existing reservations and isolate keys made with the new folding.
          String claimKey = "\0" + canonical;
          // Keep the claim check and update inside one transaction on the shared database connection.
          int changed = store.execute("""
-            UPDATE session_names SET chosen_label = ?, canonical_label = ?
+            UPDATE session_names SET chosen_label = ?, canonical_label = ?, russian_wording = ?
             WHERE participant_id = ? AND offline_since IS NULL
               AND NOT EXISTS (SELECT 1 FROM session_names WHERE canonical_label = ?)
-            """, name, claimKey, id, claimKey);
+            """, name, claimKey, russianWording == null ? participant.russianWording() : russianWording, id, claimKey);
          if (changed == 0)
          {
-            return new Rename(participant, "That display name is already in use.", expired);
+            return new Rename(participant, ChatFeedback.nameTaken, expired);
          }
-         return new Rename(new Participant(id, participant.conversationKey(), participant.assignedLabel(), name), null, expired);
+         return new Rename(find(store, id), null, expired);
       });
       pendingDisconnects.clear();
       return result;
+   }
+
+   /** Changes wording independently of name eligibility, preserving name and rename lock. */
+   synchronized Rename wording(String id, String russianWording)
+   {
+      long now = clock.millis();
+      Rename result = store.transaction(() -> {
+         recordDisconnects();
+         List<Participant> expired = expire(now);
+         checkpoint(now);
+         Participant participant = find(store, id);
+         if (participant == null || !validWording(russianWording))
+         {
+            return new Rename(participant, ChatFeedback.invalidPayload, expired);
+         }
+         int changed = store.execute("""
+            UPDATE session_names SET russian_wording = ? WHERE participant_id = ? AND offline_since IS NULL
+            """, russianWording, id);
+         return new Rename(find(store, id), changed == 0 ? ChatFeedback.invalidPayload : null, expired);
+      });
+      pendingDisconnects.clear();
+      return result;
+   }
+
+   /** Accepts explicit grammatical forms only; never infers them from a display name. */
+   private static boolean validWording(String value)
+   {
+      return "neutral".equals(value) || "masculine".equals(value) || "feminine".equals(value);
    }
 
    /** Persists pending disconnects and releases expired reservations. */
@@ -229,8 +278,9 @@ final class SessionNames
          return List.of();
       }
       String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
-      var parameters = new ArrayList<Object>(ids.size() + 1);
+      var parameters = new ArrayList<Object>(ids.size() + 2);
       parameters.add(clock.millis() - OFFLINE_LIMIT);
+      parameters.add(parameters.getFirst());
       parameters.addAll(ids);
       return store.transaction(() -> store.query(VISIBLE_LABELS + " participant_id IN (" + placeholders + ")",
          SessionNames::participant, parameters.toArray()));
@@ -250,9 +300,9 @@ final class SessionNames
    private List<Participant> expire(long now) throws SQLException
    {
       return store.query("""
-         UPDATE session_names SET chosen_label = NULL, canonical_label = NULL
-         WHERE chosen_label IS NOT NULL AND offline_since <= ?
-         RETURNING guest_number, participant_id, conversation_key, chosen_label
+         UPDATE session_names SET chosen_label = NULL, canonical_label = NULL, russian_wording = 'neutral'
+         WHERE (chosen_label IS NOT NULL OR russian_wording <> 'neutral') AND offline_since <= ?
+         RETURNING guest_number, participant_id, conversation_key, chosen_label, russian_wording
          """, SessionNames::participant, now - OFFLINE_LIMIT);
    }
 
@@ -277,7 +327,7 @@ final class SessionNames
    static Participant visibleParticipant(ConversationStore store, String id, long now) throws SQLException
    {
       List<Participant> rows = store.query(VISIBLE_LABELS + " participant_id = ?",
-         SessionNames::participant, now - OFFLINE_LIMIT, id);
+         SessionNames::participant, now - OFFLINE_LIMIT, now - OFFLINE_LIMIT, id);
       return rows.isEmpty() ? null : rows.getFirst();
    }
 
@@ -286,7 +336,7 @@ final class SessionNames
    {
       return new Participant(row.getString("participant_id"), row.getString("conversation_key"),
          "Guest " + row.getLong("guest_number"),
-         row.getString("chosen_label"));
+         row.getString("chosen_label"), row.getString("russian_wording"));
    }
 
    /** Normalizes and folds a display name for case-insensitive comparison. */
@@ -323,8 +373,13 @@ final class SessionNames
       };
    }
 
-   record Participant(String id, String conversationKey, String assignedLabel, String chosenLabel)
+   record Participant(String id, String conversationKey, String assignedLabel, String chosenLabel, String russianWording)
    {
+      Participant(String id, String conversationKey, String assignedLabel, String chosenLabel)
+      {
+         this(id, conversationKey, assignedLabel, chosenLabel, "neutral");
+      }
+
       /** Returns the chosen name or the assigned Guest label. */
       String label()
       {
@@ -339,6 +394,12 @@ final class SessionNames
    }
 
    record Connected(Participant participant, List<Participant> expired) {}
-   record Rename(Participant participant, String message, List<Participant> expired) {}
+   record Rename(Participant participant, ChatFeedback feedback, List<Participant> expired)
+   {
+      String message()
+      {
+         return feedback == null ? null : feedback.english;
+      }
+   }
    private record LegacyGuest(String key, long number) {}
 }

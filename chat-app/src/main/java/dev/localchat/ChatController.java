@@ -55,7 +55,25 @@ class ChatController
    @MessageMapping("/session/name")
    void rename(@Payload JsonNode request, SimpMessageHeaderAccessor headers)
    {
-      chat.rename(headers.getSessionId(), field(request, "requestId"), field(request, "name"));
+      chat.rename(headers.getSessionId(), field(request, "requestId"), field(request, "name"), optionalWording(request));
+   }
+
+   /** Updates Russian grammatical wording without claiming a display name. */
+   @MessageMapping("/session/wording")
+   void wording(@Payload JsonNode request, SimpMessageHeaderAccessor headers)
+   {
+      chat.wording(headers.getSessionId(), field(request, "requestId"), field(request, "russianWording"));
+   }
+
+   /** Distinguishes omitted optional wording from malformed explicit values. */
+   private static String optionalWording(JsonNode request)
+   {
+      if (!request.has("russianWording"))
+      {
+         return null;
+      }
+      String wording = field(request, "russianWording");
+      return wording == null ? "" : wording;
    }
 
    /** Submits a Room message for validation and delivery. */
@@ -74,6 +92,17 @@ class ChatController
       String id = field(request, "id");
       conversations.command(headers.getSessionId(), action, id != null && id.length() == 36 ? id : null,
          field(request, "requestId"), field(request, "text"));
+   }
+
+   @MessageMapping("/conversations/{conversationId}/fool/{action}")
+   void fool(@DestinationVariable String conversationId, @DestinationVariable String action,
+             @Payload JsonNode request, SimpMessageHeaderAccessor headers)
+   {
+      JsonNode revision = request.path("revision");
+      conversations.fool(headers.getSessionId(), conversationId, action,
+         new FoolTables.Command(field(request, "requestId"), field(request, "gameId"),
+            revision.isIntegralNumber() && revision.canConvertToLong() ? revision.longValue() : null,
+            field(request, "offerId"), field(request, "card")));
    }
 
    /** Reads a JSON string field, or returns {@code null} for any other value. */
@@ -108,6 +137,6 @@ class ChatController
    void invalidPayload(Message<?> message)
    {
       chat.error(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()),
-         null, null, "Send a JSON message with text and a request ID.");
+         null, null, ChatFeedback.invalidPayload);
    }
 }

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="color-scheme" content="light">
+   <title>Administration · Local Chat</title>
+   <link rel="stylesheet" href="/admin.css">
+   <script defer src="/admin.js"></script>
+</head>
+<body>
+   <main class="admin">
+      <header class="header">
+         <div><p class="brand">Local Chat</p><h1 data-text="title">Administration</h1></div>
+         <label class="language"><span data-text="language">Language</span>
+            <select id="language"><option value="en" lang="en">English</option><option value="ru" lang="ru">Русский</option></select>
+         </label>
+      </header>
+      <p id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true">Connecting…</p>
+      <p id="error" class="error" role="alert" aria-atomic="true"></p>
+      <button id="retry" class="secondary" type="button" hidden data-text="retry">Try again</button>
+      <section id="login-panel" class="panel" aria-labelledby="login-title" hidden inert>
+         <h2 id="login-title" data-text="signIn">Sign in</h2>
+         <p class="muted" data-text="loginHint">Use your administrator password to view the server overview.</p>
+         <form id="login-form">
+            <label for="username" data-text="username">Username</label>
+            <input id="username" name="username" value="admin" autocomplete="username" readonly disabled>
+            <label for="password" data-text="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required disabled>
+            <button id="login" type="submit" data-text="signIn" disabled>Sign in</button>
+         </form>
+      </section>
+      <section id="overview-panel" class="panel" aria-labelledby="overview-title" hidden>
+         <div class="section-heading"><div><h2 id="overview-title" tabindex="-1" data-text="overview">Server overview</h2><p class="muted" data-text="scope">Current status and counts</p></div>
+            <button id="logout" class="secondary" type="button" data-text="signOut">Sign out</button>
+         </div>
+         <dl class="metrics">
+            <div><dt data-text="serverStatus">Server status</dt><dd id="server-status">—</dd></div>
+            <div><dt data-text="onlineParticipants">Online Participants</dt><dd id="online-participants">—</dd></div>
+            <div><dt data-text="openConversations">Open Conversations</dt><dd id="open-conversations">—</dd></div>
+            <div><dt data-text="unfinishedGames">Unfinished Games</dt><dd id="unfinished-games">—</dd></div>
+            <div class="uptime"><dt data-text="uptime">Server uptime</dt><dd id="uptime">—</dd></div>
+         </dl>
+         <h3 data-text="totals">Activity totals</h3>
+         <p id="totals-since" class="muted totals-since">—</p>
+         <dl class="metrics totals-metrics">
+            <div class="total-games"><dt data-text="totalGames">Games played (total)</dt><dd id="total-games">—</dd></div>
+            <div><dt data-text="totalInvitationsSent">Conversation invitations sent</dt><dd id="total-invitations-sent">—</dd></div>
+            <div><dt data-text="totalInvitationsAccepted">Conversation invitations accepted</dt><dd id="total-invitations-accepted">—</dd></div>
+         </dl>
+         <p class="footnote totals-hint" data-text="totalsHint">Finished and unfinished Games are included. Totals cover activity since the date above.</p>
+         <div class="refresh-row"><button id="refresh" type="button" data-text="refresh">Refresh</button><p id="refreshed" class="muted" role="status" aria-live="polite" data-text="notRefreshed">Not refreshed yet</p></div>
+         <p class="footnote" data-text="countHint">Open Conversations include those with offline members. The unfinished count excludes finished Games.</p>
+      </section>
+      <footer><a href="/" data-text="backToChat">Back to chat</a><span data-text="sessionHint">Sign-in expires after 30 minutes of inactivity.</span></footer>
+      <noscript>This page requires JavaScript. / Для этой страницы необходим JavaScript.</noscript>
+   </main>
+</body>
+</html>

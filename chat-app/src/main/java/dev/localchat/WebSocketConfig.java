@@ -4,12 +4,15 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+import org.springframework.web.socket.messaging.StompSubProtocolErrorHandler;
 
 @Configuration
 @EnableWebSocketMessageBroker
@@ -39,6 +42,25 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer
    @Override
    public void registerStompEndpoints(StompEndpointRegistry registry)
    {
+      registry.setErrorHandler(new StompSubProtocolErrorHandler()
+      {
+         @Override
+         protected Message<byte[]> handleInternal(StompHeaderAccessor headers, byte[] payload, Throwable cause,
+                                                   StompHeaderAccessor clientHeaders)
+         {
+            // The inbound channel may wrap a validation rejection before Spring creates the ERROR frame.
+            for (Throwable error = cause; error != null; error = error.getCause())
+            {
+               if (error instanceof ChatFeedback.Rejected rejected)
+               {
+                  headers.setMessage(rejected.feedback.english);
+                  headers.setNativeHeader("error-code", rejected.feedback.name());
+                  break;
+               }
+            }
+            return super.handleInternal(headers, payload, cause, clientHeaders);
+         }
+      });
       registry.addEndpoint("/ws");
    }
 

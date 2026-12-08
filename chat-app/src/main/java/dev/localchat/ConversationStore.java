@@ -42,6 +42,9 @@ final class ConversationStore implements AutoCloseable
       {
          Path path = Path.of(database).toAbsolutePath().normalize();
          Files.createDirectories(path.getParent());
+         // Database aliases must share the lock used by the server and offline recovery.
+         path = Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? path.toRealPath()
+            : path.getParent().toRealPath().resolve(path.getFileName());
          // Presence is managed by one server process per database, including between transactions.
          lockFile = FileChannel.open(path.resolveSibling(path.getFileName() + ".lock"),
             StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -107,6 +110,91 @@ final class ConversationStore implements AutoCloseable
          )
          """);
       execute("CREATE TABLE IF NOT EXISTS server_checkpoint (id INTEGER PRIMARY KEY CHECK(id = 1), seen_at INTEGER)");
+      execute("""
+         CREATE TABLE IF NOT EXISTS administrator_credential (
+            id INTEGER PRIMARY KEY CHECK(id = 1), password_hash TEXT NOT NULL, generation TEXT NOT NULL
+         )
+         """);
+      execute("""
+         CREATE TABLE IF NOT EXISTS conversation_fool (
+            conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+            state TEXT NOT NULL
+         )
+         """);
+      execute("""
+         CREATE TABLE IF NOT EXISTS administration_totals (
+            id INTEGER PRIMARY KEY CHECK(id = 1), games INTEGER NOT NULL DEFAULT 0,
+            invitations_sent INTEGER NOT NULL DEFAULT 0, invitations_accepted INTEGER NOT NULL DEFAULT 0,
+            since TEXT NOT NULL
+         )
+         """);
+      execute("INSERT OR IGNORE INTO administration_totals (id, since) VALUES (1, ?)", Instant.now().toString());
+   }
+
+   /** Reads the single Administrator credential; callers hold the store transaction lock. */
+   AdminCredential adminCredential() throws SQLException
+   {
+      return first(query("SELECT password_hash, generation FROM administrator_credential WHERE id = 1",
+         row -> new AdminCredential(row.getString(1), row.getString(2))));
+   }
+
+   /** Atomically replaces the hash and its authentication generation during explicit recovery. */
+   void saveAdminCredential(String hash, String generation) throws SQLException
+   {
+      execute("""
+         INSERT INTO administrator_credential (id, password_hash, generation) VALUES (1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET password_hash = excluded.password_hash, generation = excluded.generation
+         """, hash, generation);
+   }
+
+   /** Reads only counts and game state; no Participant names or message bodies enter administration. */
+   AdminCounts adminCounts() throws SQLException
+   {
+      List<String> games = query("""
+         SELECT f.state FROM conversations c
+         LEFT JOIN conversation_fool f ON f.conversation_id = c.id
+         """, row -> row.getString(1));
+      int unfinished = (int) games.stream().filter(FoolTables::unfinished).count();
+      Totals totals = first(query("""
+         SELECT games, invitations_sent, invitations_accepted, since FROM administration_totals WHERE id = 1
+         """,
+         row -> new Totals(row.getLong(1), row.getLong(2), row.getLong(3), row.getString(4))));
+      return new AdminCounts(games.size(), unfinished, totals);
+   }
+
+   record Totals(long games, long invitationsSent, long invitationsAccepted, String since) {}
+   record AdminCounts(int openConversations, int unfinishedGames, Totals totals) {}
+
+   /** Records a successful Invitation within the caller's transaction, without retaining Participant data. */
+   void invitationSent() throws SQLException
+   {
+      execute("UPDATE administration_totals SET invitations_sent = invitations_sent + 1 WHERE id = 1");
+   }
+
+   /** Records acceptance in the same transaction that creates its Conversation. */
+   void invitationAccepted() throws SQLException
+   {
+      execute("UPDATE administration_totals SET invitations_accepted = invitations_accepted + 1 WHERE id = 1");
+   }
+
+   /** Records a deal in the same transaction that saves the newly started Game. */
+   void gameStarted() throws SQLException
+   {
+      execute("UPDATE administration_totals SET games = games + 1 WHERE id = 1");
+   }
+
+   String foolState(String conversationId) throws SQLException
+   {
+      return first(query("SELECT state FROM conversation_fool WHERE conversation_id = ?",
+         row -> row.getString(1), conversationId));
+   }
+
+   void saveFoolState(String conversationId, String state) throws SQLException
+   {
+      execute("""
+         INSERT INTO conversation_fool (conversation_id, state) VALUES (?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET state = excluded.state
+         """, conversationId, state);
    }
 
    /** Restores offline deadlines from the last server checkpoint after a restart. */
@@ -427,6 +515,7 @@ final class ConversationStore implements AutoCloseable
    }
 
    record ChatLine(long id, String senderKey, String sender, String text, String sentAt) {}
+   record AdminCredential(String passwordHash, String generation) {}
    record AppendedLine(ChatLine line, boolean inserted) {}
    private record Expired(Conversation conversation, long offlineSince) {}
 }
