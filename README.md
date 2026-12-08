@@ -6,6 +6,7 @@ Local Chat is a browser-based chat app for experimenting with real-time messagin
 
 - **Rooms.** Open two tabs in General or Java to exchange live messages. Room messages are ephemeral.
 - **Private Conversations.** Invite another participant from the same Room. An open Conversation and its transcript survive reconnects and server restarts. Either participant can end it and delete its stored messages.
+- **Two-player Fool.** Choose **Play Fool** in an open Conversation and accept the game offer in the other tab. Each player sees their own hand and can keep chatting throughout the deal. [Two-tab walkthrough](chat-app/README.md#play-fool-in-two-tabs)
 - **Display names.** Choose a name once per session. The new name appears on existing messages, pending Invitations, and the Conversation title. A name becomes available again after its participant has been offline for 24 hours.
 
 ## Run locally

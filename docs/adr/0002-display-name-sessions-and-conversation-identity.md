@@ -17,3 +17,11 @@ Give each Participant one successful display-name change per Session. Release a 
 ## Prototype
 
 The [display-name prototype](../../chat-app/prototypes/session-display-name-prototype.html) demonstrates the naming rules with simulated sessions.
+
+## Localized assigned names
+
+With the Russian interface, the same assigned identity appears as **Guest 7** or **Гость 7** according to the viewer’s interface language. A chosen name keeps its original spelling in either language.
+
+For new name choices, reserve the numbered **Гость N** form case-insensitively in both languages. Apply the existing English `Guest` reservation too. Other Russian names such as **Гостья** remain eligible.
+
+Earlier versions accepted **Гость 7** as a chosen name. Honor that choice through its normal lifetime. If it appears alongside an identical assigned label in the Russian interface, give the assigned label a visible marker **автоматическое имя** that screen readers also announce. This preserves the existing name reservation and lets readers distinguish the two Participants.
